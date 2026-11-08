@@ -18,7 +18,8 @@ if ~strcmpi(extension,".mat")
         "The TIFF does not contain the camera and DMD coordinate metadata.");
 end
 
-ensure_snapshot_class_available(snapshotPath);
+adaptive_optopatch.ensure_snapshot_class_available(snapshotPath, ...
+    InvalidFileIdentifier="adaptive_optopatch:InvalidSnapshot");
 loaded=load(snapshotPath,"snap");
 if ~isfield(loaded,"snap") || ~isscalar(loaded.snap) || ...
         ~(isstruct(loaded.snap) || isobject(loaded.snap))
@@ -89,43 +90,6 @@ info=struct( ...
     "camera_name",cameraName, ...
     "camera_bin",cameraBin, ...
     "timestamp",timestamp);
-end
-
-function ensure_snapshot_class_available(snapshotPath)
-try
-    variables=whos("-file",snapshotPath);
-catch cause
-    % Not a readable MAT file at all: a truncated write, or something that
-    % merely has the extension. This is the earliest point it can be
-    % detected, and it is an unusable INPUT rather than a fault in this
-    % code - so it is reported with the same identifier every other
-    % malformed snapshot gets, instead of letting MATLAB's raw file error
-    % escape and be classified as an internal failure.
-    exception=MException("adaptive_optopatch:InvalidSnapshot", ...
-        "Could not read %s as a MATLAB snapshot file.",snapshotPath);
-    throw(addCause(exception,cause));
-end
-index=find(strcmp({variables.name},"snap"),1);
-if isempty(index) || ~strcmp(variables(index).class,"CL_RefImage") || ...
-        exist("CL_RefImage","class")~=0
-    return
-end
-
-packageDirectory=fileparts(mfilename("fullpath"));
-projectDirectory=fileparts(packageDirectory);
-softwareDirectory=fileparts(projectDirectory);
-classDirectory=fullfile(softwareDirectory,"luminos-private","src", ...
-    "utils","Data_Structures");
-classFile=fullfile(classDirectory,"CL_RefImage.m");
-if ~isfile(classFile)
-    error("adaptive_optopatch:MissingLuminosSnapshotClass", ...
-        ["This MAT file stores snap as a CL_RefImage object, but MATLAB " ...
-         "cannot find CL_RefImage.m. Add Luminos's " ...
-         "src/utils/Data_Structures directory to the MATLAB path, then " ...
-         "load the snapshot again."]);
-end
-addpath(classDirectory);
-rehash;
 end
 
 function [roi,xLimits,yLimits]=camera_coordinates(snap,imageSize)

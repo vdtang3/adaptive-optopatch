@@ -21,6 +21,8 @@ if ~strcmpi(extension,".mat")
         "The TIFF carries no calibration.",extension);
 end
 
+adaptive_optopatch.ensure_snapshot_class_available(snapPath, ...
+    InvalidFileIdentifier="adaptive_optopatch:InvalidCalibrationSnap");
 loaded=load(snapPath,"snap");
 if ~isfield(loaded,"snap") || ~isscalar(loaded.snap) || ...
         ~(isstruct(loaded.snap) || isobject(loaded.snap))
@@ -55,8 +57,10 @@ end
 end
 
 
-% isprop for a CL_RefImage, isfield for the struct a snap .mat degrades into
-% when that class is not on the MATLAB path.
+% isprop for a CL_RefImage, isfield for a plain-struct snap (test fixtures).
+% A CL_RefImage loaded without its class on the path does NOT become a struct -
+% MATLAB reads it as opaque uint32 - which is why the class is put on the path
+% before load.
 function tf=has_member(value,name)
 tf=(isobject(value) && isprop(value,name)) || ...
     (isstruct(value) && isfield(value,name));

@@ -75,6 +75,24 @@ classdef TestStpProbePreset < matlab.unittest.TestCase
                 "adaptive_optopatch:StpTargetOrderMismatch");
         end
 
+        function recordAndStimAreIndependentPerCellId(testCase)
+            folder=string(tempname); mkdir(folder); testCase.addTeardown(@()rmdir(folder,"s"));
+            snap=struct; snap.img=uint16(rand(64,96)*1000); snap.name="Orca Fusion"; snap.bin=1; %#ok<STRNU>
+            snap.ref2d=imref2d([64 96]); snap.timestamp=datetime("now"); snap.tform=struct("name","DMD_Blue","tform",affine2d());
+            f=fullfile(folder,"120000x_cam-OrcaFusion.mat"); save(f,"snap");
+            c=adaptive_optopatch.AdaptiveOptopatchController("LuminosApp",simulatedLuminosApp());
+            testCase.addTeardown(@()delete(c));
+            c.loadSnapshot(f);
+            for k=1:4, c.addSomaPolygon([10+20*(k-1) 20;18+20*(k-1) 20;18+20*(k-1) 28;10+20*(k-1) 28]); end
+            t=adaptive_optopatch.select_cells(c,"Record",["cell_001" "cell_002" "cell_004"],"Stim",["cell_003" "cell_001"]);
+            testCase.verifyEqual(t.record',[true true false true]);
+            testCase.verifyEqual(t.stim',[true false true false]);
+            t=adaptive_optopatch.select_cells(c,"Record","all");
+            testCase.verifyEqual(t.record',true(1,4));
+            testCase.verifyEqual(t.stim',[true false true false],"An omitted flag is unchanged.");
+            testCase.verifyError(@()adaptive_optopatch.select_cells(c,"Stim","cell_009"),"adaptive_optopatch:UnknownCellId");
+        end
+
         function probeOverlappingNextTrialIsRefused(testCase)
             testCase.verifyError(@()adaptive_optopatch.generate_stp_probe_protocol("TrialIntervalS",0.49), ...
                 "adaptive_optopatch:InvalidStpProbe");

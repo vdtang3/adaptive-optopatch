@@ -52,6 +52,9 @@ for root=reshape(roots,1,[])
         % than in list_fov_choices as the restorable FOV it is.
         [~,stem]=fileparts(entry.name);
         if adaptive_optopatch.parse_fov_bundle_name(string(stem)), continue; end
+        % A Luminos Cell Segmentation file (<stem>_segmentation.mat) lives
+        % beside its snapshot too; it is that snapshot's masks, not a snap.
+        if endsWith(string(stem),"_segmentation"), continue; end
         path=string(fullfile(entry.folder,entry.name));
         if any(seen==path), continue; end
         seen(end+1,1)=path; %#ok<AGROW>

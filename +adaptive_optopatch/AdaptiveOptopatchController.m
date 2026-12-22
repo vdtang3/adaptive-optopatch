@@ -36,6 +36,13 @@ classdef AdaptiveOptopatchController < handle
         ReferenceSourceKind (1,1) string = ""
         %REFERENCESOURCEPATH The file the reference was loaded from.
         ReferenceSourcePath (1,1) string = ""
+        %SEGMENTATIONSOURCE The Cell Segmentation file the somata came from.
+        %   Empty unless importSegmentation set the somata. Holds the file,
+        %   its identity and the exact label image used, so a run records
+        %   the masks it was planned from even if the file is edited later
+        %   (reference.source_segmentation). edited_in_ao turns true when a
+        %   soma is then added, moved or deleted here.
+        SegmentationSource struct = struct([])
         FovGeometry struct
         %CELLSTATE Per-cell decisions and calibration carried across edits.
         CellState struct = struct([])
@@ -984,6 +991,71 @@ classdef AdaptiveOptopatchController < handle
             controller.setSomaPolygons({});
         end
 
+        function report=importSegmentation(controller)
+            %IMPORTSEGMENTATION Replace the somata with the loaded snapshot's saved segmentation.
+            %   The Luminos Cell Segmentation tab saves <stem>_segmentation.mat
+            %   beside a snap: soma masks in that snap's pixels. This makes
+            %   them AO's canonical somata - one exact pixel-edge polygon per
+            %   cell (label_image_to_polygons), cell_id cell_<label> - and
+            %   nothing more: targets, spirals and DMD masks are derived from
+            %   them by AO exactly as for drawn somata.
+            %
+            %   REPLACES, IT DOES NOT MERGE. Every current soma and every
+            %   per-cell decision and Blue calibration is discarded first:
+            %   those are keyed by cell_id, and an imported cell_007 is not
+            %   the cell an earlier cell_007 was. The prepared plan becomes
+            %   stale exactly as after any soma edit. Reloading after the
+            %   segmentation was edited is the same operation again.
+            %
+            %   Refused unless the reference is a camera snapshot (not a
+            %   restored AO FOV) whose segmentation matches its pixels
+            %   (read_cell_segmentation).
+            controller.assertNotRunning("Loading a segmentation");
+            sidecar=controller.segmentationSidecarPath();
+            if strlength(sidecar)==0
+                error("adaptive_optopatch:NoSegmentation", ...
+                    "Load a camera snapshot first; a segmentation belongs to a snapshot.");
+            end
+            snapImage=controller.snapshotPixelsAsSaved();
+            segmentation=adaptive_optopatch.read_cell_segmentation(sidecar,snapImage);
+            [polygons,labels,report]=adaptive_optopatch.label_image_to_polygons( ...
+                segmentation.label_image);
+            cellIds=compose("cell_%03d",labels);
+            controller.CellState=struct([]);
+            controller.setSomaPolygons(polygons,"CellIds",cellIds);
+            info=dir(sidecar);
+            controller.SegmentationSource=struct( ...
+                "path",sidecar, ...
+                "schema_version",string(segmentation.schema_version), ...
+                "snap_image_sha256",string(segmentation.snap.image_sha256), ...
+                "modified_at",string(segmentation.metadata.modified_at), ...
+                "file_modified",string(datetime(info.datenum,"ConvertFrom","datenum"), ...
+                    "yyyy-MM-dd'T'HH:mm:ss"), ...
+                "methods",reshape(string(segmentation.metadata.methods),1,[]), ...
+                "label_image",segmentation.label_image, ...
+                "cell_labels",reshape(labels,1,[]), ...
+                "dropped_pieces",report.dropped, ...
+                "imported_at",string(datetime("now"),"yyyy-MM-dd'T'HH:mm:ss"), ...
+                "edited_in_ao",false);
+            message=sprintf("Loaded %d cells from %s.",numel(polygons),sidecar);
+            if ~isempty(report.dropped)
+                message=message+sprintf(" Cells %s were in several pieces; their largest piece is used.", ...
+                    strjoin(string([report.dropped.label]),", "));
+            end
+            controller.setStatus(message);
+            controller.bumpRevision();
+        end
+
+        function path=segmentationSidecarPath(controller)
+            %SEGMENTATIONSIDECARPATH <stem>_segmentation.mat of the loaded snapshot, or "".
+            path="";
+            if controller.ReferenceSourceKind~="snapshot", return; end
+            snapshot=info_string(controller.ReferenceInfo,"snapshot_path");
+            if strlength(snapshot)==0, return; end
+            [folder,stem]=fileparts(snapshot);
+            path=string(fullfile(folder,stem+"_segmentation.mat"));
+        end
+
         % ---------------------------------------------------------------
         % Canonical soma geometry and per-cell decisions
         % ---------------------------------------------------------------
@@ -1000,6 +1072,7 @@ classdef AdaptiveOptopatchController < handle
             end
             [controller.FovGeometry,cellId]=adaptive_optopatch.add_soma_polygon( ...
                 controller.FovGeometry,verticesXy);
+            controller.noteSomaEditedAfterImport();
             controller.invalidateCellSummary();
             controller.markEditableChanged();
             controller.bumpRevision();
@@ -1015,6 +1088,7 @@ classdef AdaptiveOptopatchController < handle
             controller.assertNotRunning("Editing a soma");
             controller.FovGeometry=adaptive_optopatch.update_soma_polygon( ...
                 controller.FovGeometry,cellId,verticesXy);
+            controller.noteSomaEditedAfterImport();
             controller.invalidateCellSummary();
             controller.markEditableChanged();
             controller.bumpRevision();
@@ -1028,6 +1102,7 @@ classdef AdaptiveOptopatchController < handle
             controller.assertNotRunning("Deleting a soma");
             controller.FovGeometry=adaptive_optopatch.delete_soma_polygon( ...
                 controller.FovGeometry,cellId);
+            controller.noteSomaEditedAfterImport();
             controller.invalidateCellSummary();
             controller.markEditableChanged();
             controller.bumpRevision();
@@ -1504,6 +1579,10 @@ classdef AdaptiveOptopatchController < handle
                 reference=merge_reference_cell_state(reference,controller.CellState);
             end
             reference.source_snapshot=controller.ReferenceInfo.snapshot_path;
+            % The exact masks the somata were imported from (or empty), so
+            % the archived run does not depend on a sidecar that may be
+            % edited after it.
+            reference.source_segmentation=controller.SegmentationSource;
             if ~isempty(controller.LuminosApp)
                 reference.luminos_settings_snapshot= ...
                     adaptive_optopatch.snapshot_luminos_settings(controller.LuminosApp);
@@ -1644,6 +1723,7 @@ classdef AdaptiveOptopatchController < handle
             session.source_snapshot=controller.ReferenceInfo.snapshot_path;
             session.image_size=size(controller.ReferenceImage);
             session.roi_positions=controller.FovGeometry.polygons;
+            session.source_segmentation=controller.SegmentationSource;
             session.parameters=struct( ...
                 "stimulation_mode",parameters.stimulation_mode, ...
                 "microns_per_pixel",parameters.microns_per_pixel, ...
@@ -2712,6 +2792,45 @@ classdef AdaptiveOptopatchController < handle
     end
 
     methods (Access=private)
+        function noteSomaEditedAfterImport(controller)
+            % Imported somata changed by hand here: the run will no longer
+            % match the saved segmentation exactly, and says so.
+            if ~isempty(controller.SegmentationSource)
+                controller.SegmentationSource.edited_in_ao=true;
+            end
+        end
+
+        function summary=segmentationSummary(controller)
+            % What getState reports about an imported segmentation; never
+            % the label image itself.
+            source=controller.SegmentationSource;
+            summary=struct("imported",false,"path","","modified_at","", ...
+                "imported_at","","cell_count",0,"edited_in_ao",false, ...
+                "dropped_piece_labels",zeros(1,0));
+            if isempty(source), return; end
+            summary.imported=true;
+            summary.path=source.path;
+            summary.modified_at=source.modified_at;
+            summary.imported_at=source.imported_at;
+            summary.cell_count=numel(source.cell_labels);
+            summary.edited_in_ao=source.edited_in_ao;
+            if ~isempty(source.dropped_pieces)
+                summary.dropped_piece_labels=[source.dropped_pieces.label];
+            end
+        end
+
+        function image=snapshotPixelsAsSaved(controller)
+            % The snap's img with its saved class - what a segmentation's
+            % image hash was computed from (ReferenceImage is a single copy).
+            info=controller.ReferenceInfo;
+            try
+                image=info.metadata.voltage_camera.raw_archive.img;
+            catch
+                error("adaptive_optopatch:NoSegmentation", ...
+                    "The loaded reference does not carry its snapshot's pixels; reload the snapshot.");
+            end
+        end
+
         function bumpRevision(controller)
             controller.Revision=controller.Revision+1;
             controller.notifyStateChanged();
@@ -2985,6 +3104,7 @@ classdef AdaptiveOptopatchController < handle
             controller.ReferenceInfo=struct([]);
             controller.ReferenceSourceKind="";
             controller.ReferenceSourcePath="";
+            controller.SegmentationSource=struct([]);
             controller.FovGeometry=adaptive_optopatch.create_fov_geometry();
             controller.CellState=struct([]);
             controller.invalidateCellSummary();
@@ -3351,7 +3471,11 @@ classdef AdaptiveOptopatchController < handle
                 "reference_revision",controller.ReferenceRevision, ...
                 "cell_count",numel(geometry.polygons), ...
                 "next_cell_index",geometry.next_cell_index, ...
-                "image_coordinate_space","snapshot_intrinsic_pixels");
+                "image_coordinate_space","snapshot_intrinsic_pixels", ...
+                "segmentation_available",false, ...
+                "segmentation",controller.segmentationSummary());
+            sidecar=controller.segmentationSidecarPath();
+            summary.segmentation_available=strlength(sidecar)>0 && isfile(sidecar);
             info=controller.ReferenceInfo;
             if isempty(info), return; end
             summary.fov_id=info_string(info,"snapshot_name");

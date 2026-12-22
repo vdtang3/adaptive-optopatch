@@ -1152,6 +1152,30 @@ factor, no crop origin, no camera transform — those are applied on this side
 already, and applying any of them a second time in a frontend would put every
 soma in the wrong place.
 
+## Somata from a Luminos Cell Segmentation
+
+The Luminos Cell Segmentation tab saves `<stem>_segmentation.mat` beside a
+snap: a label image in that snap's pixels, plus the SHA-256 of the pixels it
+was drawn on. When the loaded snapshot has one, the reference panel offers
+**Load segmentation** (action `import_segmentation`, no payload;
+`controller.importSegmentation()` headless):
+
+- `read_cell_segmentation` refuses a file for other pixels (hash or size).
+- `label_image_to_polygons` gives each label one polygon traced a sixth of a
+  pixel inside its pixel edges, so `poly2mask` returns exactly the labelled
+  pixels. Ids are `cell_<label>`. A label in several pieces keeps its
+  largest piece and the status says so; holes are filled.
+- Every soma, per-cell decision and Blue calibration is replaced (they are
+  keyed by `cell_id`, and an imported `cell_002` is not the old one); the
+  browser drops its per-cell draft for the same reason.
+- `reference.source_segmentation` and `planning_session.source_segmentation`
+  carry the file, its identity, `edited_in_ao` and the exact label image, so a
+  run records the masks it was planned from.
+
+Edits made later in the Cell Segmentation tab reach AO only by pressing
+**Reload segmentation**. Without a segmentation nothing changes: somata are
+drawn as before.
+
 ## Hardware ownership
 
 Adaptive Optopatch owns the acquisition while one is running. Luminos supplies

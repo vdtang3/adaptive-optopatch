@@ -3018,3 +3018,38 @@ driven at two voltages, and its playlist holds two masks rather than three.
 The target-onset guard still applies; with identical masks there is nothing
 for it to protect against, and it is kept because it is uniform, archived,
 and costs 50 us of a 800 us phase.
+
+## 2026-12-04 — Somata imported from a Luminos Cell Segmentation
+
+AO now loads soma masks saved by the Luminos Cell Segmentation tab
+(`<stem>_segmentation.mat` beside the snap) through one action,
+`import_segmentation`, which takes no path. The file is the whole interface:
+no shared registry, no callbacks, no live sync.
+
+**Polygons, not masks.** AO's canonical soma is a polygon and every mask is
+re-rasterised from it, so the import has to produce polygons that rasterise back
+to the labelled pixels exactly. Tracing pixel centres (bwboundaries, as
+`masks_to_polygons` does) loses half of every edge pixel - most of an 8 px VU
+soma. `label_image_to_polygons` traces the outer boundary of a 3x
+nearest-neighbour upsample, which sits a sixth of a pixel inside the pixel
+edges; `poly2mask` reproduced all 1171 random test shapes exactly.
+
+**Replace, never merge.** `setSomaPolygons` alone keeps `CellState`, keyed by
+`cell_id`; after an import `cell_002` names a different cell, so the import
+clears it first, and the React tab drops the per-cell half of its draft (the
+reference identity, which drives the draft's own reconcile, does not change).
+
+**Provenance.** The exact label image used is copied into
+`reference.source_segmentation` (and the planning session), so a run does not
+depend on a sidecar that can be edited afterwards. `edited_in_ao` records
+whether somata were then changed here.
+
+**Identity.** The file records the SHA-256 of the snap image it was drawn on
+(`cell_segmentation_image_hash`, the same definition as Luminos's; both test
+suites check the same vectors), compared against the raw snap pixels kept in
+`raw_archive` (the reference image itself is converted to single).
+
+`list_snapshot_choices` skips `*_segmentation.mat`. Pre-existing, not touched:
+`run_tests` refuses to start because TestBlanketCommissioningSheet,
+TestFourPulseRampProtocol and TestHardwareOwnership are in no tier; the suite
+was run with `runtests(tests)` directly (all pass).

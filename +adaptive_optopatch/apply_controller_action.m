@@ -235,6 +235,7 @@ names=[ ...
     "add_soma"
     "update_soma"
     "delete_soma"
+    "import_segmentation"
     "load_protocol_choice"
     "set_plan_parameter"
     "apply_plan_draft"
@@ -307,6 +308,13 @@ switch action
 
     case "delete_soma"
         controller.deleteCell(required_text(payload,"cell_id"));
+
+    case "import_segmentation"
+        % Takes nothing. The file is the loaded snapshot's own
+        % <stem>_segmentation.mat, found by the controller; a browser never
+        % names it. Replaces every soma and per-cell decision - the view
+        % asks the operator first when there are cells to lose.
+        controller.importSegmentation();
 
     case "load_protocol_choice"
         controller.loadProtocolChoice(required_text(payload,"choice_id"));

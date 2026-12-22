@@ -83,6 +83,7 @@ tiers.core = [ ...
     "TestCellDecisionDraft"
     "TestBlueVoltageCalibration"
     "TestReferenceSnapshotIngest"
+    "TestCellSegmentationImport"
     % Protocol semantics, cheap and depended on by everything below
     "TestProtocolResolution"
     "TestLuminosWaveformConfiguration"

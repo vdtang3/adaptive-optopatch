@@ -1162,6 +1162,29 @@ intermixed conditions. Frequencies above 100 Hz and overlapping pulses are
 rejected. See `pulse-protocols/README.md` for schema fields, target policies,
 scope rules, ordering semantics, and explicit multi-acquisition examples.
 
+## Revisiting an archived FOV, STP and WPR presets
+
+Manual path, with no registration, Cellpose or stage movement.
+
+1. **Export once (offline).**
+   `adaptive_optopatch.export_fov_reference_package(acquisitionDir, outDir)` resolves the frozen run from the record's `reference_model_path`. It writes a read-only package outside Git: the native snap, camera geometry, somata, IDs, flags, the archived Orange/Blue camera masks, and dilation QC. DMD-space masks are provenance only.
+2. **Align (rig).** `adaptive_optopatch.align_previous_rois(ctl, packageFolder)` shows four views: old reference, today's snap, side by side, and a magenta/green blend.
+   - Snap Orange at the acquisition crop, then use *Load newest snap*.
+   - Set the global X/Y (px) and rotation (deg). +X moves right, +Y moves down, and + rotation is counter-clockwise on screen about the image centre. Previews are recomputed from the original polygons.
+   - Then press *Apply to AO*, which calls `transferRoisFromPackage`.
+   - Compatible grids map exactly (crop-origin offsets). A different camera or binning is refused.
+   - Old IDs and Record flags are kept. Blue is enabled only for the cells chosen.
+   - Edit single somata in the AO tab, then save the FOV. The transfer (ID map, edits, pairs, settings) is saved with it as `reference.source_roi_transfer`.
+3. **Check masks.** `adaptive_optopatch.compare_revisit_footprints(ctl)` rebuilds Orange and Blue once from today's somata and compares them with history. It reports clipping and coverage of the candidate postsynaptic somata.
+4. **STP.** `adaptive_optopatch.generate_stp_probe_protocol()` makes 5 blocks. Each block is 70 round-robin cycles of 5 × 20 ms at 20 Hz on one target, plus a 20 ms probe at 470 ms on the same cell at the same voltage, with a 550 ms trial interval. The protocol is executable (single-target DMD sequence).
+5. **WPR.** Build the inputs, assign, preview, then make the dry-run schedule:
+   - `in = adaptive_optopatch.wpr_inputs(ctl)`
+   - `a = adaptive_optopatch.wpr_assign_populations(in)`
+   - `adaptive_optopatch.render_wpr_preview(a, in)`
+   - `adaptive_optopatch.build_wpr_schedule(a, in, InductionVoltageV=..., PingVoltageV=...)`
+
+   **WPR execution is not available.** The DMD sequence resolves every event to a single cell. The A-only/B-only check runs today with `generate_population_train_check_protocol` (static union of the Stim-enabled cells).
+
 ## Coordinate convention
 
 Camera points are `[x y]`, with `x` indexing columns and `y` indexing rows of

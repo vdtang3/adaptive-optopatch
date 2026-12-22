@@ -412,11 +412,15 @@ for k=1:n
         % whatever it stimulates: 594 nm is how the voltage is read out, so
         % a trial with no blue light at all still needs it. Opened before
         % the blue shutter so the two settle together under one pause.
-        % Dark BEFORE the shutter opens and before arming: whatever level the
-        % live view left on the AOTF is replaced by 0 V while the beam path
-        % is still closed, so the static output Luminos hands over to the
-        % buffered task is already the dark start's first sample.
-        if isfield(protocol,"startup_dark") && ~isempty(hardware.orange_modulator)
+        % Dark BEFORE the shutter opens and before arming, on every rig AO
+        % owns the orange path of: whatever level the live view left on the
+        % modulator is replaced by its dark value while the beam path is
+        % still closed. Otherwise the shutter opened onto the live-view level
+        % and the sample was lit for the whole arming time (several seconds)
+        % before the buffered record took over at DAQ start - with a dark
+        % start, it is also that record's first sample. The live-view level
+        % is still restored afterwards where the profile says so (VU).
+        if ~isempty(hardware.orange_modulator)
             hardware.orange_modulator.level=profile.orange_modulator.dark_v;
         end
         if ~isempty(hardware.orange_shutter)

@@ -293,6 +293,27 @@ classdef TestHardwareOwnership < matlab.unittest.TestCase
             testCase.verifyEqual(modulator.level,before);
         end
 
+        function theOrangeModulatorIsDarkBeforeTheShutterOpens(testCase)
+            % The shutter used to open onto the live-view level, lighting
+            % the sample at that level for the whole arming time before
+            % the buffered record started.
+            sim=fresh_rig();
+            modulator=sim.getDevice("NI_DAQ_Modulator","name","mod594");
+            shutter=sim.getDevice("NI_DAQ_Shutter","name","shutter594");
+            log=OrangeWriteLog();
+            listeners=[ ...
+                addlistener(modulator,"level","PostSet",@(~,~)log.add("mod594="+string(modulator.level))), ...
+                addlistener(shutter,"State","PostSet",@(~,~)log.add("shutter594="+string(double(shutter.State))))]; %#ok<NASGU>
+            run_manifest_on(testCase,sim);
+            opened=find(log.entries=="shutter594=1",1);
+            testCase.assertNotEmpty(opened);
+            levels=log.entries(1:opened-1);
+            levels=levels(startsWith(levels,"mod594="));
+            testCase.verifyNotEmpty(levels);
+            testCase.verifyEqual(levels(end),"mod594=0", ...
+                "mod594 is at its dark value when shutter594 opens.");
+        end
+
         function theLiveViewOrangeLevelIsRestoredAfterAFailure(testCase)
             sim=fresh_rig();
             modulator=sim.getDevice("NI_DAQ_Modulator","name","mod594");

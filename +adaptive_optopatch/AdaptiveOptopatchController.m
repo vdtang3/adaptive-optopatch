@@ -43,6 +43,12 @@ classdef AdaptiveOptopatchController < handle
         %   (reference.source_segmentation). edited_in_ao turns true when a
         %   soma is then added, moved or deleted here.
         SegmentationSource struct = struct([])
+        %ROITRANSFER Where today's somata came from when they were carried
+        %   over from an archived FOV (transferRoisFromPackage): source
+        %   package, grid mapping, global transform, source->current ID map,
+        %   exclusions, per-cell edits since and candidate-pair status.
+        %   Saved with the FOV as reference.source_roi_transfer.
+        RoiTransfer struct = struct([])
         FovGeometry struct
         %CELLSTATE Per-cell decisions and calibration carried across edits.
         CellState struct = struct([])
@@ -894,6 +900,9 @@ classdef AdaptiveOptopatchController < handle
             controller.FovGeometry.next_cell_index= ...
                 double(fovState.next_cell_index);
             controller.CellState=fovState;
+            if isfield(reference,"source_roi_transfer")
+                controller.RoiTransfer=reference.source_roi_transfer;
+            end
             controller.applyFovPlanParameters(fovState,reference);
             controller.setStatus(sprintf( ...
                 "Loaded persistent FOV %s with %d stable cells.", ...
@@ -998,6 +1007,117 @@ classdef AdaptiveOptopatchController < handle
             controller.setSomaPolygons({});
         end
 
+        function report=transferRoisFromPackage(controller,packageOrPath,options)
+            %TRANSFERROISFROMPACKAGE Put an archived FOV's somata on today's snap.
+            %   The manual-revisit path: load today's Orca Flash Orange snap
+            %   first (loadSnapshot / the chooser), then call this with the
+            %   reference package (export_fov_reference_package) and the
+            %   global correction the operator chose. Today's snap stays the
+            %   reference; the archived run is not touched.
+            %
+            %   Geometry is mapped explicitly (map_reference_grid): crop
+            %   origin differences are exact pixel offsets, anything else
+            %   incompatible is refused. Shift/rotation are applied to the
+            %   ORIGINAL polygons (transform_roi_polygons, conventions
+            %   there). Stable cell IDs and Record flags are kept; Blue
+            %   stimulation is enabled only for StimulationCellIds (default:
+            %   none - choose targets in the editor). Off-frame cells and
+            %   ExcludeCellIds are left out and listed in the ID map.
+            %   Individual somata are then edited with the normal editor.
+            arguments
+                controller
+                packageOrPath
+                options.ShiftXy (1,2) double = [0 0]
+                options.RotationDeg (1,1) double = 0
+                options.Center (1,2) double = [NaN NaN]
+                options.ExcludeCellIds string = strings(0,1)
+                options.StimulationCellIds string = strings(0,1)
+                options.UsePackageMaskSettings (1,1) logical = true
+                options.ReplaceExistingCells (1,1) logical = false
+            end
+            controller.assertNotRunning("Transferring ROIs");
+            if isempty(controller.ReferenceImage) || isempty(controller.ReferenceInfo)
+                error("adaptive_optopatch:NoCurrentSnapshot", ...
+                    "Load today's Orca Flash Orange snap first, then transfer the ROIs onto it.");
+            end
+            if ~options.ReplaceExistingCells && ~isempty(controller.FovGeometry.polygons)
+                error("adaptive_optopatch:CellsAlreadyPresent", ...
+                    "This reference already has %d somata. Load a fresh snap, or pass ReplaceExistingCells=true.", ...
+                    numel(controller.FovGeometry.polygons));
+            end
+            package=packageOrPath;
+            if ~isstruct(package)
+                package=adaptive_optopatch.read_fov_reference_package(string(packageOrPath));
+            end
+            grid=adaptive_optopatch.map_reference_grid(package,controller.ReferenceInfo);
+            if ~grid.compatible
+                error("adaptive_optopatch:IncompatibleReferenceGeometry", ...
+                    "The archived ROIs cannot be mapped onto this snap: %s", ...
+                    strjoin(grid.issues,"; "));
+            end
+            imageSize=controller.referenceImageSize();
+            [polygons,status,T]=adaptive_optopatch.transform_roi_polygons( ...
+                package.camera_space.soma_polygons,imageSize, ...
+                "GridOffsetXy",grid.offset_xy,"ShiftXy",options.ShiftXy, ...
+                "RotationDeg",options.RotationDeg,"Center",options.Center);
+            ids=package.cell_ids;
+            unknown=setdiff([options.ExcludeCellIds(:);options.StimulationCellIds(:)],ids);
+            if ~isempty(unknown)
+                error("adaptive_optopatch:UnknownCellId","Not in the package: %s",strjoin(unknown,", "));
+            end
+            excluded=ismember(ids,options.ExcludeCellIds);
+            keep=~excluded & ~status.off_frame;
+            state=repmat("transferred",numel(ids),1);
+            state(status.clipped)="transferred_clipped";
+            state(status.off_frame)="off_frame";
+            state(excluded)="excluded_by_operator";
+            current=ids; current(~keep)="";
+            idMap=struct("source_cell_id",num2cell(ids),"current_cell_id",num2cell(current), ...
+                "state",num2cell(state),"inside_fraction",num2cell(status.inside_fraction), ...
+                "edited",false);
+            controller.CellState=struct([]);
+            controller.setSomaPolygons(polygons(keep),"CellIds",ids(keep));
+            keptIds=ids(keep);
+            if ~isempty(keptIds)
+                rec=package.cells.recording_enabled(keep);
+                edits=struct("cell_id",num2cell(keptIds),"RecordingEnabled",num2cell(logical(rec)), ...
+                    "StimulationEnabled",num2cell(ismember(keptIds,options.StimulationCellIds)));
+                controller.setCellEligibilityBatch(edits);
+            end
+            if options.UsePackageMaskSettings
+                controller.setPlanParameters(struct( ...
+                    "orange_expansion_pixels",package.settings.orange_expansion_pixels, ...
+                    "blue_mask_adjustment_pixels",package.settings.blue_mask_adjustment_pixels));
+            end
+            pairs=package.candidate_pairs;
+            controller.RoiTransfer=struct( ...
+                "schema_version","1.0.0", ...
+                "package_folder",string(package.package_folder), ...
+                "package_fov_id",package.fov_id, ...
+                "package_source_acquisition",string(package.provenance.acquisition_directory), ...
+                "current_snapshot",string(controller.ReferenceInfo.snapshot_path), ...
+                "grid",grid, ...
+                "shift_xy",options.ShiftXy,"rotation_deg",options.RotationDeg, ...
+                "rotation_center_xy",options.Center, ...
+                "conventions","see adaptive_optopatch.transform_roi_polygons", ...
+                "source_to_current_matrix",T, ...
+                "id_map",idMap, ...
+                "cell_edits",struct("cell_id",{},"kind",{},"at",{}), ...
+                "candidate_pairs",adaptive_optopatch.resolve_transferred_pairs(pairs,idMap), ...
+                "mask_settings",struct("orange_expansion_pixels",package.settings.orange_expansion_pixels, ...
+                    "blue_mask_adjustment_pixels",package.settings.blue_mask_adjustment_pixels, ...
+                    "applied",options.UsePackageMaskSettings), ...
+                "transferred_at",string(datetime("now"),"yyyy-MM-dd'T'HH:mm:ss"));
+            report=controller.RoiTransfer;
+            nClip=nnz(status.clipped & keep); nOff=nnz(status.off_frame);
+            controller.setStatus(sprintf(['Transferred %d of %d somata from %s ' ...
+                '(shift %+.1f, %+.1f px; rotation %+.2f deg). %d clipped, %d off-frame, ' ...
+                '%d excluded. Edit individual somata, then save the FOV.'], ...
+                nnz(keep),numel(ids),package.fov_id,options.ShiftXy,options.RotationDeg, ...
+                nClip,nOff,nnz(excluded)));
+            controller.bumpRevision();
+        end
+
         function report=importSegmentation(controller)
             %IMPORTSEGMENTATION Replace the somata with the loaded snapshot's saved segmentation.
             %   The Luminos Cell Segmentation tab saves <stem>_segmentation.mat
@@ -1080,6 +1200,7 @@ classdef AdaptiveOptopatchController < handle
             [controller.FovGeometry,cellId]=adaptive_optopatch.add_soma_polygon( ...
                 controller.FovGeometry,verticesXy);
             controller.noteSomaEditedAfterImport();
+            controller.noteRoiTransferEdit(cellId,"added");
             controller.invalidateCellSummary();
             controller.markEditableChanged();
             controller.bumpRevision();
@@ -1096,6 +1217,7 @@ classdef AdaptiveOptopatchController < handle
             controller.FovGeometry=adaptive_optopatch.update_soma_polygon( ...
                 controller.FovGeometry,cellId,verticesXy);
             controller.noteSomaEditedAfterImport();
+            controller.noteRoiTransferEdit(cellId,"edited");
             controller.invalidateCellSummary();
             controller.markEditableChanged();
             controller.bumpRevision();
@@ -1110,6 +1232,7 @@ classdef AdaptiveOptopatchController < handle
             controller.FovGeometry=adaptive_optopatch.delete_soma_polygon( ...
                 controller.FovGeometry,cellId);
             controller.noteSomaEditedAfterImport();
+            controller.noteRoiTransferEdit(cellId,"deleted");
             controller.invalidateCellSummary();
             controller.markEditableChanged();
             controller.bumpRevision();
@@ -1590,6 +1713,7 @@ classdef AdaptiveOptopatchController < handle
             % the archived run does not depend on a sidecar that may be
             % edited after it.
             reference.source_segmentation=controller.SegmentationSource;
+            reference.source_roi_transfer=controller.RoiTransfer;
             if ~isempty(controller.LuminosApp)
                 reference.luminos_settings_snapshot= ...
                     adaptive_optopatch.snapshot_luminos_settings(controller.LuminosApp);
@@ -2881,6 +3005,30 @@ classdef AdaptiveOptopatchController < handle
     end
 
     methods (Access=private)
+        function noteRoiTransferEdit(controller,cellId,kind)
+            % Per-cell edits after a transfer, so the saved FOV says which
+            % somata are exactly the carried-over geometry and which not.
+            if isempty(controller.RoiTransfer), return; end
+            edits=controller.RoiTransfer.cell_edits;
+            edits(end+1,1)=struct("cell_id",string(cellId),"kind",string(kind), ...
+                "at",string(datetime("now"),"yyyy-MM-dd'T'HH:mm:ss"));
+            controller.RoiTransfer.cell_edits=edits;
+            map=controller.RoiTransfer.id_map;
+            row=find([map.current_cell_id]==string(cellId),1);
+            if ~isempty(row)
+                if kind=="deleted"
+                    map(row).state="excluded_by_operator";
+                    map(row).current_cell_id="";
+                else
+                    map(row).edited=true;
+                end
+                controller.RoiTransfer.id_map=map;
+            end
+            controller.RoiTransfer.candidate_pairs= ...
+                adaptive_optopatch.resolve_transferred_pairs( ...
+                controller.RoiTransfer.candidate_pairs,map);
+        end
+
         function noteSomaEditedAfterImport(controller)
             % Imported somata changed by hand here: the run will no longer
             % match the saved segmentation exactly, and says so.
@@ -3194,6 +3342,7 @@ classdef AdaptiveOptopatchController < handle
             controller.ReferenceSourceKind="";
             controller.ReferenceSourcePath="";
             controller.SegmentationSource=struct([]);
+            controller.RoiTransfer=struct([]);
             controller.FovGeometry=adaptive_optopatch.create_fov_geometry();
             controller.CellState=struct([]);
             controller.invalidateCellSummary();

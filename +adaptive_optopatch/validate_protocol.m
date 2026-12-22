@@ -40,7 +40,8 @@ try
         blanket=adaptive_optopatch.blanket_depolarization_spec(protocol);
         issues=validate_events(protocol.events,true, ...
             adaptive_optopatch.is_simultaneous_protocol(protocol), ...
-            blanket.enabled && blanket.schedule=="population_target_sweep");
+            blanket.enabled && blanket.schedule=="population_target_sweep", ...
+            mask_group_names(protocol));
         issues=[issues;validate_resolved_parameters(protocol.parameters,protocol.events)];
     end
 catch exception
@@ -66,7 +67,8 @@ for k=1:numel(metadata)
 end
 end
 
-function issues=validate_events(events,resolved,simultaneous,populationTarget)
+function issues=validate_events(events,resolved,simultaneous,populationTarget,maskGroupNames)
+if nargin<5, maskGroupNames=strings(0,1); end
 %VALIDATE_EVENTS Check one acquisition's event table.
 %   POPULATIONTARGET is the blanket population-target sweep, whose epochs
 %   address the union of every selected cell's mask. That target belongs to
@@ -127,9 +129,21 @@ if resolved
         issues(end+1)="Every blanket population-target epoch must name the "+ ...
             "sentinel target ""population"".";
     end
-    if ~simultaneous && ~populationTarget && any(~isfinite(events.target_index(nonNull)) | ...
-            events.target_index(nonNull)<1 | ...
-            fix(events.target_index(nonNull))~=events.target_index(nonNull))
+    maskGroupEvent=false(height(events),1);
+    if ismember("mask_group",string(events.Properties.VariableNames))
+        maskGroupEvent=strlength(string(events.mask_group))>0;
+        names=maskGroupNames;
+        if any(maskGroupEvent & ~ismember(string(events.mask_group),names))
+            issues(end+1)="Population-mask events must name a population in mask_groups.";
+        end
+        if any(maskGroupEvent & events.target_index~=0)
+            issues(end+1)="Population-mask events address no single cell and use target index zero.";
+        end
+    end
+    single=nonNull & ~maskGroupEvent;
+    if ~simultaneous && ~populationTarget && any(~isfinite(events.target_index(single)) | ...
+            events.target_index(single)<1 | ...
+            fix(events.target_index(single))~=events.target_index(single))
         issues(end+1)="Resolved non-null target indices must be positive integers.";
     end
     if any(events.target_index(events.is_null)~=0)
@@ -181,4 +195,11 @@ labels=struct("orange_expansion_pixels","Orange DMD mask expansion", ...
     "spiral_density_points_per_volt","2P spiral density");
 value=labels.(name)+" cannot vary within one acquisition. "+ ...
     "Define separate acquisition entries explicitly.";
+end
+
+function names=mask_group_names(protocol)
+names=strings(0,1);
+if isfield(protocol,"mask_groups") && ~isempty(protocol.mask_groups)
+    names=reshape(string({protocol.mask_groups.name}),[],1);
+end
 end

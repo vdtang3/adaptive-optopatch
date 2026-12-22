@@ -22,13 +22,9 @@ function sched=build_wpr_schedule(assignment,inputs,options)
 %   pattern is activated MaskSettleS before its pulse, which must not fall
 %   inside the previous pulse; the playlist length must fit the FLUT.
 %
-%   EXECUTION IS NOT AVAILABLE. AO's DMD sequence (build_dmd_sequence_plan)
-%   and protocol resolution give every 1p_dmd event exactly one target
-%   cell (target_index -> that cell's mask and calibrated voltage). Group
-%   masks per event need: a group-mask column in resolved events, its use
-%   in build_dmd_sequence_plan's mask key, and group-aware accounting,
-%   frame maps and voltage resolution. sched.execution_available is false
-%   and sched.execution_gap says so; nothing here drives hardware.
+%   EXECUTION is generate_wpr_protocol, which builds the same blocks as an
+%   AO protocol with population-mask events (mask_group); this function
+%   remains the offline dry run and preview and drives nothing.
 arguments
     assignment (1,1) struct
     inputs (1,1) struct
@@ -118,11 +114,8 @@ sched=struct("schema_version","1.0.0","protocol_type","wpr_ab_ping", ...
     "assignment",assignment,"membership",table(ids,g,'VariableNames',["cell_id","group"]), ...
     "masks",masks,"parameters",options,"blocks",blocks,"validation",validation, ...
     "time_budget",budget,"startup_dark_applied",false, ...
-    "execution_available",false, ...
-    "execution_gap","AO resolves and sequences every 1p_dmd event as ONE target cell (target_index): " + ...
-        "build_dmd_sequence_plan keys masks by target_index, resolve_protocol takes voltage per cell, " + ...
-        "and accounting/frame maps assume single targets. Event-specific A/B/A∪B group masks are not " + ...
-        "executable until those accept a group-mask event. Dry run and mask preview only.");
+    "execution_available",true, ...
+    "execution_gap","Execute with generate_wpr_protocol (population-mask events); this function is the offline dry run and preview.");
 end
 
 function v=validate_sequence(blocks,masks,inputs,g,options)

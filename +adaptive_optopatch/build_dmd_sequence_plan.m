@@ -41,6 +41,10 @@ if ~all(ismember(required,string(events.Properties.VariableNames)))
         "Resolved target IDs and DMD pattern indices are required.");
 end
 n=height(events);
+groupOf=strings(n,1);
+if ismember("mask_group",string(events.Properties.VariableNames))
+    groupOf=string(events.mask_group);
+end
 candidateMasks=false([size(targets.blank_dmd_mask),0]);
 candidateKey=strings(0,1);
 eventCandidate=zeros(n,1);
@@ -49,6 +53,8 @@ for k=1:n
     if events.is_null(k)
         if index~=0, error("adaptive_optopatch:NullDmdPattern","Null pulses must use blank pattern index zero."); end
         key="blank";
+    elseif strlength(groupOf(k))>0
+        key="group:"+groupOf(k)+"|"+string(adjustment);
     elseif index<1 || index>size(targets.dmd_camera_masks,3) || fix(index)~=index
         error("adaptive_optopatch:DmdPatternIndexMismatch", ...
             "Pulse %s has invalid DMD pattern index %g.",string(events.pulse_id(k)),index);
@@ -63,6 +69,8 @@ for k=1:n
     if isempty(candidate)
         if events.is_null(k)
             mask=logical(targets.blank_dmd_mask);
+        elseif strlength(groupOf(k))>0
+            mask=population_mask(protocol,targets,groupOf(k),adjustment,events.pulse_id(k));
         else
             mask=adaptive_optopatch.apply_blue_mask_adjustment( ...
                 targets.canonical_roi_masks(:,:,index),adjustment,"Context", ...
@@ -182,4 +190,27 @@ diagnostic.slot_target_cell_ids=slotTargets;
 diagnostic.event_onset_s=double(events.onset_s(:));
 diagnostic.pulse_duration_s=unique(double(events.duration_s));
 diagnostic.command_voltage_v=unique(double(events.command_voltage_v));
+end
+
+function mask=population_mask(protocol,targets,name,adjustment,pulseId)
+%POPULATION_MASK Union of a population's adjusted Blue footprints (WPR).
+%   The same primitive and the same union as build_simultaneous_blue_mask,
+%   per event: every member's canonical ROI adjusted, then OR-ed, so a
+%   pixel lit by two members is lit once.
+if ~isfield(protocol,"mask_groups") || isempty(protocol.mask_groups)
+    error("adaptive_optopatch:UnknownMaskGroup","Pulse %s names population '%s' but the protocol has none.",string(pulseId),name);
+end
+g=protocol.mask_groups(string({protocol.mask_groups.name})==name);
+if isempty(g)
+    error("adaptive_optopatch:UnknownMaskGroup","Pulse %s names unknown population '%s'.",string(pulseId),name);
+end
+ids=string(g.cell_ids); idx=double(g.target_indices);
+mask=false(size(targets.blank_dmd_mask));
+for j=1:numel(ids)
+    if idx(j)<1 || idx(j)>numel(targets.targets) || string(targets.targets(idx(j)).cell_id)~=ids(j)
+        error("adaptive_optopatch:DmdPatternTargetMismatch","Population %s member %s does not match its target geometry.",name,ids(j));
+    end
+    mask=mask | adaptive_optopatch.apply_blue_mask_adjustment(targets.canonical_roi_masks(:,:,idx(j)), ...
+        adjustment,"Context",sprintf("pulse %s, population %s, cell %s",string(pulseId),name,ids(j)));
+end
 end

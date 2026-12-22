@@ -1177,13 +1177,17 @@ Manual path, with no registration, Cellpose or stage movement.
    - Edit single somata in the AO tab, then save the FOV. The transfer (ID map, edits, pairs, settings) is saved with it as `reference.source_roi_transfer`.
 3. **Check masks.** `adaptive_optopatch.compare_revisit_footprints(ctl)` rebuilds Orange and Blue once from today's somata and compares them with history. It reports clipping and coverage of the candidate postsynaptic somata.
 4. **STP.** `adaptive_optopatch.generate_stp_probe_protocol()` makes 5 blocks. Each block is 70 round-robin cycles of 5 × 20 ms at 20 Hz on one target, plus a 20 ms probe at 470 ms on the same cell at the same voltage, with a 550 ms trial interval. The protocol is executable (single-target DMD sequence).
-5. **WPR.** Build the inputs, assign, preview, then make the dry-run schedule:
-   - `in = adaptive_optopatch.wpr_inputs(ctl)`
-   - `a = adaptive_optopatch.wpr_assign_populations(in)`
-   - `adaptive_optopatch.render_wpr_preview(a, in)`
-   - `adaptive_optopatch.build_wpr_schedule(a, in, InductionVoltageV=..., PingVoltageV=...)`
-
-   **WPR execution is not available.** The DMD sequence resolves every event to a single cell. The A-only/B-only check runs today with `generate_population_train_check_protocol` (static union of the Stim-enabled cells).
+5. **Cell selection.** `adaptive_optopatch.select_cells(ctl, Record="all", Stim=[...])` sets Record and Stim independently by cell ID, for example after a Cellpose-SAM import. STP takes explicit presynaptic IDs: `generate_stp_probe_protocol(TargetOrder=[...])`.
+6. **WPR.**
+   - Build the inputs, assign, and preview:
+     - `in = adaptive_optopatch.wpr_inputs(ctl)`
+     - `a = adaptive_optopatch.wpr_assign_populations(in)`
+     - `adaptive_optopatch.render_wpr_preview(a, in)`
+   - Then `adaptive_optopatch.generate_wpr_protocol(a, InductionVoltageV=..., PingVoltageV=...)` makes an executable protocol. Each pulse names a population mask in `mask_group` (A, B or AB), and `protocol.mask_groups` lists the members.
+   - `build_dmd_sequence_plan` unions the members' adjusted Blue footprints per pulse, in the same way as `build_simultaneous_blue_mask`.
+   - Update plan requires the Stim-enabled cells to be exactly A∪B.
+   - `build_wpr_schedule` remains the offline dry run.
+   - For the A-only/B-only rig check, use `generate_population_train_check_protocol`.
 
 ## Coordinate convention
 

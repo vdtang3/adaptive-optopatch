@@ -71,7 +71,7 @@ advisories=struct("code",{},"message",{},"cell_id",{}, ...
 for k=1:n
     protocol=resolvedProtocols{k};
     if any(protocol.events.stimulation_source=="1p_dmd")
-        pulseIds=protocol.events.target_cell_id(~protocol.events.is_null);
+        pulseIds=adaptive_optopatch.event_cell_ids(protocol,~protocol.events.is_null);
         if adaptive_optopatch.is_simultaneous_protocol(protocol)
             pulseIds=protocol.simultaneous_target_cell_ids;
         end

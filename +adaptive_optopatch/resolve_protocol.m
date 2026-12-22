@@ -108,6 +108,21 @@ for i=1:numel(resolved)
         end
         continue
     end
+    if isfield(resolved{i},"mask_groups") && ~isempty(resolved{i}.mask_groups)
+        % Population-mask events (WPR): every member's mask must exist at
+        % the resolved adjustment; the union is formed per pulse later.
+        for g=reshape(resolved{i}.mask_groups,1,[])
+            for adjustment=reshape(unique(double(events.blue_mask_adjustment_pixels( ...
+                    string(events.mask_group)==string(g.name)))),1,[])
+                for j=1:numel(g.target_indices)
+                    adaptive_optopatch.apply_blue_mask_adjustment( ...
+                        targets.canonical_roi_masks(:,:,g.target_indices(j)),adjustment,"Context", ...
+                        sprintf("population %s cell %s, adjustment %d",g.name,g.cell_ids(j),adjustment));
+                end
+            end
+        end
+        continue
+    end
     for k=reshape(find(events.stimulation_source=="1p_dmd"),1,[])
         targetIndex=double(events.target_index(k));
         adjustment=double(events.blue_mask_adjustment_pixels(k));
@@ -166,6 +181,12 @@ if ismember(scheduler.type, ...
     return
 end
 
+if scheduler.type=="wpr_ab_ping"
+    protocol=resolve_wpr_acquisition(definition,acquisition,scheduler, ...
+        fovState,targets,gui,cellIndices,targetIndices,selectedIds, ...
+        acquisitionIndex,outputIndex);
+    return
+end
 % FLUT CAPACITY, AGAINST THE REAL TARGET COUNT.
 %
 % The generator used to check this when the protocol was written, from the
@@ -631,6 +652,9 @@ end
 if isfield(acquisition,"blanket_depolarization")
     protocol.blanket_depolarization=acquisition.blanket_depolarization;
 end
+if isfield(acquisition,"mask_groups")
+    protocol.mask_groups=acquisition.mask_groups;
+end
 if adaptive_optopatch.is_simultaneous_protocol(protocol)
     for field=["simultaneous_target_cell_ids","simultaneous_target_indices", ...
             "simultaneous_target_stimulation_enabled"]
@@ -863,4 +887,60 @@ end
 function value=field_number(record,name,fallback)
 value=fallback;
 if isfield(record,name) && isfinite_scalar(record.(name)), value=double(record.(name)); end
+end
+
+function protocol=resolve_wpr_acquisition(definition,acquisition,scheduler, ...
+        fovState,targets,gui,cellIndices,targetIndices,selectedIds, ...
+        acquisitionIndex,outputIndex)
+%RESOLVE_WPR_ACQUISITION Realize one WPR block with population-mask events.
+%   The frozen membership must be exactly the Stim-enabled cells, so what
+%   the checkboxes say and what the DMD shows cannot disagree. Every pulse
+%   names its population in mask_group; protocol.mask_groups lists each
+%   population's cell IDs and target indices, and build_dmd_sequence_plan
+%   unions their adjusted Blue footprints. target_index is 0 for these
+%   events: they address no single cell.
+members=[scheduler.group_a_cell_ids scheduler.group_b_cell_ids];
+missing=setdiff(members,string({fovState.cells.cell_id}));
+if ~isempty(missing)
+    error("adaptive_optopatch:WprUnknownCells","WPR members not on this FOV: %s",strjoin(missing,", "));
+end
+if ~isequal(sort(members(:)),sort(selectedIds(:)))
+    error("adaptive_optopatch:WprMembershipMismatch", ...
+        "WPR A∪B (%s) must be exactly the Stim-enabled cells (%s). Stim-enable exactly the members.", ...
+        strjoin(sort(members),", "),strjoin(sort(selectedIds),", "));
+end
+[events,trials,metadata]=adaptive_optopatch.generate_wpr_block_events(scheduler,scheduler.chunk_index);
+capacity=adaptive_optopatch.calculate_dmd_flut_playlist_capacity(scheduler.flut_max_entries,3);
+if height(events)>capacity
+    error("adaptive_optopatch:WprBlockExceedsFlutCapacity", ...
+        "WPR block %s has %d pulses; the DMD playlist holds %d.",string(acquisition.acquisition_id),height(events),capacity);
+end
+template=acquisition.events(1,:);
+events.condition_id=repmat(string(template.condition_id),height(events),1);
+events.blue_mask_adjustment_pixels(:)=double(template.blue_mask_adjustment_pixels);
+idx=@(ids) arrayfun(@(id) targetIndices(selectedIds==id),ids);
+groups=struct("name",{"A","B","AB"}, ...
+    "cell_ids",{scheduler.group_a_cell_ids,scheduler.group_b_cell_ids,members}, ...
+    "target_indices",{idx(scheduler.group_a_cell_ids),idx(scheduler.group_b_cell_ids),idx(members)});
+firstCell=cellIndices(selectedIds==scheduler.group_a_cell_ids(1));
+cellMap=repmat(firstCell,height(events),1);   % parameter tiers only; voltages are explicit
+events.target_index=zeros(height(events),1);
+metadata.scheduler_type=scheduler.type;
+metadata.chunk_index=scheduler.chunk_index; metadata.chunk_count=scheduler.chunk_count;
+metadata.selected_target_ids=selectedIds; metadata.realized_at_resolution=true;
+metadata.trials=trials;
+metadata.assignment_provenance=scheduler.assignment_provenance;
+metadata.flut=struct("event_count",height(events),"unique_mask_upper_bound",3, ...
+    "playlist_capacity",capacity,"max_entries",scheduler.flut_max_entries,"valid",true);
+acquisition.scheduler_metadata=metadata;
+acquisition.mask_groups=groups;
+protocol=resolve_values(definition,acquisition,events,fovState,gui, ...
+    cellMap,acquisitionIndex,outputIndex);
+e=protocol.events;
+[~,~,pattern]=unique(e.mask_group+"|"+string(e.blue_mask_adjustment_pixels),"stable");
+e.dmd_pattern_index=pattern;
+e.target_cell_id="group_"+e.mask_group;
+e.target_index=zeros(height(e),1);
+protocol.events=e;
+protocol.mask_groups=groups;
 end

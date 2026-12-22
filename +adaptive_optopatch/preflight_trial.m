@@ -57,7 +57,7 @@ else
             end
             pulseIds=strings(0,1);
         else
-            pulseIds=events.target_cell_id(~events.is_null);
+            pulseIds=adaptive_optopatch.event_cell_ids(validation.protocol,~events.is_null);
         end
         for id=unique(pulseIds(:))'
             idx=find(ids==id,1);
@@ -66,7 +66,8 @@ else
             elseif isfield(targets.targets,"stimulation_enabled") && ...
                     ~targets.targets(idx).stimulation_enabled
                 issues(end+1)="Target is disabled for stimulation: "+id; %#ok<AGROW>
-            elseif any(events.stimulation_source=="1p_dmd" & events.target_cell_id==id)
+            elseif any(adaptive_optopatch.event_cell_ids(validation.protocol, ...
+                    events.stimulation_source=="1p_dmd")==id)
                 maskIssue=blue_mask_issue(targets,idx,id,events);
                 if maskIssue~="", issues(end+1)=maskIssue; end %#ok<AGROW>
             end
@@ -76,7 +77,8 @@ else
             % scanner/calibration limits are enforced elsewhere (e.g.
             % validate_2p_calibration_coverage, build_2p_trial_waveforms).
         end
-        onePhotonIds=events.target_cell_id(events.stimulation_source=="1p_dmd");
+        onePhotonIds=adaptive_optopatch.event_cell_ids(validation.protocol, ...
+            events.stimulation_source=="1p_dmd");
         if simultaneous, onePhotonIds=protocol.simultaneous_target_cell_ids; end
         if ~isempty(onePhotonIds)
             spatial=adaptive_optopatch.collect_blue_spatial_advisories(targets,onePhotonIds);

@@ -139,7 +139,7 @@ classdef TestWprAssignment < matlab.unittest.TestCase
             testCase.verifyEqual(unique(e.command_voltage_v(e.role=="induction" & e.mask_id=="B")),2.2);
             testCase.verifyTrue(s.validation.passed,strjoin(s.validation.issues,"; "));
             testCase.verifyEqual(s.masks.AB,s.masks.A|s.masks.B);
-            testCase.verifyFalse(s.execution_available);
+            testCase.verifyTrue(s.execution_available);
             testCase.verifyFalse(s.startup_dark_applied);
             testCase.verifyTrue(s.assignment.frozen);
             % different seeds per block, same counts

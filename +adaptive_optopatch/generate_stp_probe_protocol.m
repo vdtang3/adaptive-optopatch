@@ -25,6 +25,12 @@ arguments
     options.CommandVoltageV (1,1) double = NaN
     options.BaseRandomSeed (1,1) double {mustBeNonnegative,mustBeInteger} = 5101
     options.FlutMaxEntries (1,1) double {mustBePositive,mustBeInteger} = 4096
+    % Explicit round-robin order, e.g. ["cell_008" "cell_019" "cell_022"]. At
+    % Update plan the Stim-enabled cells must be exactly these; empty = FOV order.
+    options.TargetOrder string = strings(1,0)
+end
+if numel(unique(options.TargetOrder))~=numel(options.TargetOrder)
+    error("adaptive_optopatch:InvalidStpTargetOrder","TargetOrder must not repeat a cell.");
 end
 if isfinite(options.CommandVoltageV) && (options.CommandVoltageV<=0 || options.CommandVoltageV>5)
     error("adaptive_optopatch:InvalidStpVoltage","CommandVoltageV must be NaN or in (0,5] V.");
@@ -37,9 +43,10 @@ for b=1:options.Blocks
         "pulse_duration_s",options.PulseDurationS,"probe_onset_s",options.ProbeOnsetS, ...
         "probe_duration_s",options.ProbeDurationS,"trial_interval_s",options.TrialIntervalS, ...
         "pre_delay_s",options.PreDelayS,"random_seed",options.BaseRandomSeed+b-1, ...
-        "flut_max_entries",options.FlutMaxEntries,"chunk_index",b,"chunk_count",options.Blocks);
+        "flut_max_entries",options.FlutMaxEntries,"chunk_index",b,"chunk_count",options.Blocks, ...
+        "target_order",{reshape(options.TargetOrder,1,[])});
     % Validated now, not at Update plan: the timing does not depend on cells.
-    adaptive_optopatch.generate_stp_probe_round_robin_schedule("check",scheduler);
+    adaptive_optopatch.generate_stp_probe_round_robin_schedule("check",rmfield(scheduler,"target_order"));
     events=table(1,string(id),"1p_dmd",NaN,options.PulseDurationS,false, ...
         options.CommandVoltageV,NaN,'VariableNames',{'pulse_id','condition_id', ...
         'stimulation_source','onset_s','duration_s','is_null','command_voltage_v', ...

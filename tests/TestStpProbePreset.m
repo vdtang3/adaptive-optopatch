@@ -58,6 +58,23 @@ classdef TestStpProbePreset < matlab.unittest.TestCase
             testCase.verifyGreaterThan(s1.events.onset_s(1),first);
         end
 
+        function explicitTargetOrderIsKeptAndEnforced(testCase)
+            d=adaptive_optopatch.generate_stp_probe_protocol("Blocks",1,"Cycles",2, ...
+                "TargetOrder",["cell_003" "cell_001" "cell_002"]);
+            f=string(tempname)+".mat"; testCase.addTeardown(@()delete(f));
+            adaptive_optopatch.save_protocol(f,d); d=adaptive_optopatch.load_protocol(f);
+            [fov,targets,gui]=fixture3();
+            r=adaptive_optopatch.resolve_protocol(d,fov,targets,gui);
+            e=r{1}.events; order=e.target_cell_id(e.pulse_in_train==1);
+            testCase.verifyEqual(order,["cell_003";"cell_001";"cell_002";"cell_003";"cell_001";"cell_002"]);
+            for k=1:height(e)
+                testCase.verifyEqual(string(targets.targets(e.target_index(k)).cell_id),e.target_cell_id(k));
+            end
+            fov.cells(3).stimulation_enabled=false;
+            testCase.verifyError(@()adaptive_optopatch.resolve_protocol(d,fov,targets,gui), ...
+                "adaptive_optopatch:StpTargetOrderMismatch");
+        end
+
         function probeOverlappingNextTrialIsRefused(testCase)
             testCase.verifyError(@()adaptive_optopatch.generate_stp_probe_protocol("TrialIntervalS",0.49), ...
                 "adaptive_optopatch:InvalidStpProbe");

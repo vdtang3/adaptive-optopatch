@@ -22,6 +22,7 @@ arguments
     controllerOrApp
     packagePath (1,1) string
     options.SnapshotPath (1,1) string = ""
+    options.StimulationCellIds string = strings(1,0)   % preselected Blue targets
 end
 ctl=controllerOrApp;
 if ~isa(ctl,"adaptive_optopatch.AdaptiveOptopatchController")
@@ -58,7 +59,7 @@ uibutton(side,"Text","Load newest snap","ButtonPushedFcn",@(~,~) newestSnap());
 uilabel(side,"Text","Exclude (missing) cells");
 uilabel(side,"Text","Blue targets (Stim)");
 excl=uilistbox(side,"Items",ids,"Multiselect","on","Value",{},"ValueChangedFcn",@(~,~) redraw());
-stim=uilistbox(side,"Items",ids,"Multiselect","on","Value",{});
+stim=uilistbox(side,"Items",ids,"Multiselect","on","Value",cellstr(intersect(ids,options.StimulationCellIds,"stable")));
 excl.Layout.Row=[13 17]; stim.Layout.Row=[13 17];
 statusLabel=uilabel(side,"Text","","WordWrap","on"); statusLabel.Layout.Column=[1 2];
 applyBtn=uibutton(side,"Text","Apply to AO (create today's FOV)","FontWeight","bold", ...

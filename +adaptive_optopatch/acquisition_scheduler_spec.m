@@ -128,7 +128,8 @@ if type=="stp_probe_round_robin"
         "flut_max_entries",optional_count(raw,"flut_max_entries",4096), ...
         "chunk_index",optional_count(raw,"chunk_index",1), ...
         "chunk_count",optional_count(raw,"chunk_count",1), ...
-        "pulses_per_cell",double(raw.cycles)*(double(raw.pulses_per_train)+1));
+        "pulses_per_cell",double(raw.cycles)*(double(raw.pulses_per_train)+1), ...
+        "target_order",optional_order(raw));
     return
 end
 if type=="constrained_stp_round_robin"
@@ -243,5 +244,12 @@ value=double(raw.random_seed);
 if ~isscalar(value) || ~isfinite(value) || value<0 || fix(value)~=value
     error("adaptive_optopatch:InvalidRandomSeed", ...
         "A scheduler random_seed must be a nonnegative integer.");
+end
+end
+
+function order=optional_order(raw)
+order=strings(1,0);
+if isfield(raw,"target_order") && ~isempty(raw.target_order)
+    order=reshape(string(raw.target_order),1,[]);
 end
 end

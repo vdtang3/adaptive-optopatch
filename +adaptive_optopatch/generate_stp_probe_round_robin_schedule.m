@@ -21,6 +21,15 @@ arguments
     commandVoltageV double = NaN
     options.ConditionId (1,1) string = "stp_probe"
 end
+if isfield(spec,"target_order") && ~isempty(spec.target_order)
+    order=reshape(string(spec.target_order),[],1);
+    if ~isequal(sort(order),sort(targetCellIds))
+        error("adaptive_optopatch:StpTargetOrderMismatch", ...
+            "This STP protocol targets %s, in that order, but the Stim-enabled cells are %s. " + ...
+            "Stim-enable exactly those cells.",strjoin(order," -> "),strjoin(targetCellIds,", "));
+    end
+    targetCellIds=order;
+end
 nT=numel(targetCellIds);
 if nT==0, error("adaptive_optopatch:NoStpTargets","Select at least one Stim-enabled cell."); end
 f=double(spec.frequency_hz); P=double(spec.pulses_per_train); d=double(spec.pulse_duration_s);

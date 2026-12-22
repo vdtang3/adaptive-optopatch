@@ -63,6 +63,7 @@ function tiers = tier_manifest()
 %   failure. Plus one inexpensive end-to-end simulation smoke test.
 tiers.core = [ ...
     "TestSpinningUprightPort"
+    "TestSpinningDiskDarkStart"
     "TestSpinningDiskPattern"
     "TestOnePhotonProfileSelection"
     "TestWholeFovRamp"

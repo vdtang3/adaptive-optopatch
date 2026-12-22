@@ -153,6 +153,13 @@ classdef AdaptiveOptopatchController < handle
             controller.RunRoot=options.RunRoot;
             controller.FovGeometry=adaptive_optopatch.create_fov_geometry();
             controller.PlanParameters=default_plan_parameters();
+            % A NEW plan starts in a mode the rig can deliver. The Spinning
+            % Upright has no 2P path, so it starts in 1P DMD; a saved FOV
+            % still brings its own mode with it (setFovState), and buildPlan
+            % says plainly when that mode does not apply here.
+            if ~rig_has_two_photon_path(controller.OnePhotonProfile)
+                controller.PlanParameters.stimulation_mode="1p_dmd";
+            end
             controller.Status=["Ready. In Luminos, click Snap for "+ ...
                 controller.OnePhotonProfile.camera.name+"."; ...
                 "Then load its MAT file from the Luminos Snaps folder."];
@@ -1779,6 +1786,10 @@ classdef AdaptiveOptopatchController < handle
             end
             parameters=controller.PlanParameters;
             protocol=adaptive_optopatch.normalize_protocol(controller.Protocol);
+            % The rig's commissioning measurements as they are NOW, so an
+            % edited rig_settings.local.json counts at the next Update plan.
+            controller.OnePhotonProfile=adaptive_optopatch.with_rig_local_settings( ...
+                controller.OnePhotonProfile);
             % INDEXED, NOT ITERATED OVER THE ARRAY ITSELF. `for x = array`
             % walks COLUMNS, so a 1xN acquisition array gives N scalar
             % iterations and an Nx1 array gives ONE iteration carrying all N
@@ -1807,6 +1818,39 @@ classdef AdaptiveOptopatchController < handle
                 "OutputPrefix",string(protocol.protocol_id), ...
                 "CurrentObisPowerW",controller.currentObisPowerW(), ...
                 "FovState",fovState,"GuiDefaults",guiDefaults);
+            % THE DARK START, put into every acquisition here, once, so the
+            % preview, preflight, the frozen manifest, the runner and the
+            % archive all read one schedule (apply_startup_dark_schedule).
+            % Resolved against the timing the acquisition will run on; when
+            % that cannot be established the schedules stay as resolved and
+            % preflight refuses the plan with startupDark.issues.
+            startupDark=adaptive_optopatch.startup_dark_timing( ...
+                controller.OnePhotonProfile,controller.liveGlobalProps());
+            if startupDark.required && startupDark.ready
+                for trialIndex=1:height(manifest.trials)
+                    shifted=adaptive_optopatch.apply_startup_dark_schedule( ...
+                        manifest.trials.pulse_schedule{trialIndex},startupDark);
+                    manifest.trials.pulse_schedule{trialIndex}=shifted;
+                    manifest.trials.acquisition_duration_s(trialIndex)= ...
+                        shifted.acquisition_duration_s;
+                end
+                for protocolIndex=1:numel(resolvedProtocols)
+                    resolvedProtocols{protocolIndex}= ...
+                        adaptive_optopatch.apply_startup_dark_schedule( ...
+                        resolvedProtocols{protocolIndex},startupDark);
+                end
+            end
+            if ~rig_has_two_photon_path(controller.OnePhotonProfile) && ...
+                    string(parameters.stimulation_mode)=="2p_spiral"
+                advisory=struct("code","stimulation_mode_not_available", ...
+                    "message","This FOV is saved in 2P spiral mode, which the "+ ...
+                    string(controller.OnePhotonProfile.rig_name)+" cannot "+ ...
+                    "deliver. Its 1P DMD events run as planned and the spiral "+ ...
+                    "settings are ignored; set Stimulation mode to 1P DMD to "+ ...
+                    "save it that way.","cell_id","", ...
+                    "previous_value","2p_spiral","current_value","1p_dmd");
+                manifest.advisories=[reshape(manifest.advisories,1,[]) advisory];
+            end
             session=controller.buildSessionState();
             legacyTimingFields=["screen_repeats","pulse_count","pulse_duration_ms", ...
                 "dark_interval_min_ms","dark_interval_max_ms", ...
@@ -1827,7 +1871,24 @@ classdef AdaptiveOptopatchController < handle
                 "protocol_definition",protocol,"protocol",protocol, ...
                 "resolved_protocols",{resolvedProtocols}, ...
                 "manifest",manifest,"session",session, ...
-                "advisories",manifest.advisories);
+                "advisories",manifest.advisories, ...
+                "startup_dark",startupDark);
+        end
+
+        function props=liveGlobalProps(controller)
+            %LIVEGLOBALPROPS The Waveforms-tab timing an inheriting rig will run on.
+            %   Read-only. Empty without a live Luminos or before a protocol
+            %   is loaded, which startup_dark_timing reports as not ready.
+            props=struct([]);
+            if isempty(controller.LuminosApp), return; end
+            try
+                daq=controller.LuminosApp.getDevice("DAQ","displayWarning",false);
+                if isscalar(daq) && isstruct(daq.global_props) && ...
+                        ~isempty(fieldnames(daq.global_props))
+                    props=daq.global_props;
+                end
+            catch
+            end
         end
 
         function protocols=resolvedProtocolsForPreview(controller)
@@ -2043,6 +2104,16 @@ classdef AdaptiveOptopatchController < handle
             elseif has1p
                 preview=fill_1p_waveform_preview(preview,plan, ...
                     options.MaximumPoints);
+                if isfield(first,"startup_dark")
+                    preview.startup_dark=first.startup_dark;
+                    preview.message=sprintf(['The first %.4g s (%d samples, at ' ...
+                        'least %.3f s physical) are a dark start: camera and DAQ ' ...
+                        'run with %s; the protocol follows unchanged.'], ...
+                        first.startup_dark.dark_nominal_s, ...
+                        first.startup_dark.dark_samples, ...
+                        first.startup_dark.minimum_physical_dark_s, ...
+                        first.startup_dark.dark_illumination);
+                end
             else
                 preview.message="The first acquisition contains only null events.";
             end
@@ -2090,9 +2161,27 @@ classdef AdaptiveOptopatchController < handle
                 bundleReport=adaptive_optopatch.validate_2p_planning_bundle(plan.targets);
                 issues=[issues;bundleReport.issues(:)];
             end
+            if isfield(plan,"startup_dark") && plan.startup_dark.required && ...
+                    ~plan.startup_dark.ready
+                issues=[issues;plan.startup_dark.issues(:)];
+            end
             if isempty(issues) && has1p
                 oneHardware=adaptive_optopatch.resolve_luminos_1p_hardware( ...
                     controller.LuminosApp,controller.OnePhotonProfile);
+                issues=[issues;adaptive_optopatch.rig_timing_issues( ...
+                    controller.OnePhotonProfile,oneHardware)];
+                for rowIndex=1:height(plan.manifest.trials)
+                    resolved=plan.manifest.trials.pulse_schedule{rowIndex};
+                    if isfield(resolved,"startup_dark") && ...
+                            ~(resolved.startup_dark.prestimulus_lit_samples>=1)
+                        issues(end+1)=sprintf(['Acquisition %s has no lit imaging ' ...
+                            'before its first pulse: the protocol starts stimulating ' ...
+                            'at its time zero, right after the %.3f s dark start. ' ...
+                            'Give the protocol a pre-stimulus delay.'], ...
+                            string(resolved.acquisition_id), ...
+                            resolved.startup_dark.required_dark_s); %#ok<AGROW>
+                    end
+                end
             end
             if isempty(issues) && has2p
                 twoHardware=adaptive_optopatch.resolve_luminos_2p_hardware( ...
@@ -3923,6 +4012,13 @@ advance=adaptive_optopatch.luminos_event_waveform(t,triggerOnset, ...
     triggerOnset+width,ones(size(triggerOnset)),0)';
 preview.channels(end+1)=make_channel("mod488","V",mod488,"analog");
 preview.channels(end+1)=make_channel("Blue DMD advance","logical",advance,"digital");
+end
+
+function tf=rig_has_two_photon_path(profile)
+%RIG_HAS_TWO_PHOTON_PATH Whether this rig can deliver 2p_spiral stimulation.
+%   The same rule preflight and the runners apply: the Spinning Upright
+%   declares no scanner or 2P modulator.
+tf=string(profile.rig_name)~="Spinning_Upright";
 end
 
 function parameters=default_plan_parameters()

@@ -3053,3 +3053,54 @@ suites check the same vectors), compared against the raw snap pixels kept in
 `run_tests` refuses to start because TestBlanketCommissioningSheet,
 TestFourPulseRampProtocol and TestHardwareOwnership are in no tier; the suite
 was run with `runtests(tests)` directly (all pass).
+
+## 2026-12-22 — Spinning Upright: a dark start, in samples of the clock that drives it
+
+The 2026-10-15 policy recorded a lit two-second baseline before stimulation
+and left 607 nm to the operator's Waveforms record. It is reversed: the first
+2.000 physical seconds are recorded with 607 nm at exactly 0 V, to stop
+bleaching while the disk settles, and the protocol follows unchanged.
+
+**Why samples need a bound.** The 2026-11-20 archive records the AO, DO and
+AI tasks of an AO run clocked from /Dev1/PFI0 at a nominal 100 kHz, and PFI0
+is the Orca Flash Orange line sync. A sample is a camera line. Measured from
+that archive (free-running, 103 samples per 1.00367 ms frame) the line clock
+ran at ~102.6 kHz, so a nominal "2 s" was ~1.95 s. The dark start is therefore
+`ceil(2.000 x f_max)` samples with `f_max` a verified upper bound kept on the
+rig (config/rig_settings.local.json). The code holds no rate of its own, and a
+plan without a bound is not ready. Luminos evaluates waveforms at k/rate on a
+linspace grid with `t >= onset`, so an onset of D/rate leaves at least D dark
+samples; the event waveform forces the last sample to its baseline, so mod607
+also ends dark.
+
+**Ownership.** mod607 and shutter607 moved from `inherited` to
+`recording_illumination`, reusing the VU's mod594 path. Two differences, both
+declared in the profile: the record is an event (dark start, then the
+recording voltage) rather than a constant, and `restore_live_level=false` keeps
+the AOTF at 0 V after a run instead of restoring the live view. A non-constant
+operator record on mod607 is refused rather than discarded.
+
+**One schedule.** The +2 s used to be added by the runner only, so the preview
+and preflight showed a different schedule from the one that ran.
+`apply_startup_dark_schedule` is now applied once in `buildPlan`; the runner
+re-applies it as a verification and refuses timing that has changed.
+
+**Frame numbers.** Camera triggers (Ctr0 dividing HSYNC) and output samples
+count the same clock, so expected frame indices were already right on the
+sample grid; only physical seconds were off. The record now separates
+requested (protocol) time, the output sample, a physical lower bound, and the
+VSYNC-measured frame spacing (`validate_camera_vsync`). Spacing, not count, is
+checked: the counter misses its first ~20 edges and the camera outlives the
+DAQ, but a skipped trigger doubles the spacing.
+
+**Found on the way.** The 2026-11-20 runs used a free-running camera at 200
+rows. A DAQ-triggered camera on Ctr0 collides with the rig's PFI12 start
+trigger (Luminos fails with NI -200022), which AO now reports at planning. The
+same runs saved their FOVs in 2P spiral mode and ran 1P correctly; new SD plans
+start in 1P, and a saved 2P mode is an advisory, not a refusal.
+
+**Open.** The bound and the 160-row limit need commissioning measurements;
+whether ~2 s is enough for the disk to be in sync is still an assumption (the
+rig notes discard 200-2500 frames). A dark start moves the fast-bleach
+transient onto the protocol's own lit baseline, which is now the only lit time
+before the first pulse.

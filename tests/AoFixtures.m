@@ -57,6 +57,37 @@ classdef AoFixtures
             end
         end
 
+        function profile=spinningUprightProfile()
+            %SPINNINGUPRIGHTPROFILE The Spinning Upright profile, runnable.
+            %   With the suites' Orange recording voltage on mod607. Build
+            %   it AFTER useRigSettings: the profile reads the rig's
+            %   commissioning settings when it is constructed.
+            profile=adaptive_optopatch.spinning_upright_1p_profile();
+            profile.orange_modulator.recording_v=AoFixtures.orangeRecordingVoltage();
+        end
+
+        function useRigSettings(testCase,settings)
+            %USERIGSETTINGS Point the profiles at test commissioning settings.
+            %   Writes settings (a struct keyed by rig name) to a temporary
+            %   rig_settings JSON and sets ADAPTIVE_OPTOPATCH_RIG_SETTINGS to
+            %   it for the length of the test. The numbers a test passes are
+            %   TEST values, not measurements of any rig.
+            path=string(tempname)+".json";
+            fid=fopen(path,"w"); fprintf(fid,"%s",jsonencode(settings)); fclose(fid);
+            previous=getenv("ADAPTIVE_OPTOPATCH_RIG_SETTINGS");
+            setenv("ADAPTIVE_OPTOPATCH_RIG_SETTINGS",path);
+            testCase.addTeardown(@()setenv("ADAPTIVE_OPTOPATCH_RIG_SETTINGS",previous));
+            testCase.addTeardown(@()delete(path));
+        end
+
+        function settings=spinningUprightSettings(maximumRateHz,varargin)
+            %SPINNINGUPRIGHTSETTINGS A test commissioning entry for the SD.
+            entry=struct("sample_clock_maximum_rate_hz",maximumRateHz, ...
+                "sample_clock_evidence","unit test value");
+            for k=1:2:numel(varargin), entry.(varargin{k})=varargin{k+1}; end
+            settings=struct("Spinning_Upright",entry);
+        end
+
         function value=orangeRecordingVoltage()
             %ORANGERECORDINGVOLTAGE The level the suites expect on mod594.
             value=0.42;

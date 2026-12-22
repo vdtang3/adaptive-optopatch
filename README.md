@@ -35,16 +35,52 @@ at the sample with a low `mod488` command. The DMD transform and physical light
 output still require validation on the rig; the software checks calibration
 identity and refuses missing or identity transforms.
 
-On Spinning Upright, AO records a two-second camera baseline before the first
-Blue stimulation pulse. This is an assumed disk settling interval, not a
-measured spin-up guarantee; the active Luminos waveform must provide 607 nm
-recording illumination during it. The executed pulse schedule and acquisition
-duration include the two seconds. `inspect_acquisition()` measures the spatial
-pattern at each phase of a 12-frame cycle and reports its peak RMS strength.
-It leaves the raw movie unchanged and does not remove the baseline frames.
-Its DAQ is clocked by the camera's HSYNC, so inspection times frames from the
-VSYNC grid and the camera exposure (about 996 Hz) and scales the executed
-schedule, which is written in nominal 100 kHz seconds, onto the same axis.
+### Spinning Upright: dark start and clock
+
+Every Spinning Upright acquisition starts dark. The first 2.000 physical
+seconds run the camera and DAQ with 607 nm held at exactly 0 V on mod607 while
+the disk settles; then the protocol runs unchanged, with its own lit
+pre-stimulus baseline, pulses and post-stimulus time. No lit time is added.
+(Until 2026-12-22 these two seconds were lit; records from before then say
+`startup_baseline_illuminated` is absent or true.)
+
+- **AO owns mod607 and shutter607** for the acquisition, as it owns mod594 on
+  the VU. Set the plan's Orange recording voltage; there is no default. mod607
+  goes to 0 V before shutter607 opens and before arming, plays 0 V for the
+  dark start, the recording voltage after, and 0 V on its last sample. After a
+  run, an abort or an error it is left at 0 V and shutter607 closed; the
+  live-view level is not restored. Remove any mod607 record from the
+  Waveforms protocol: a non-constant one is refused, a constant one is
+  replaced.
+- **The clock.** The DAQ outputs are clocked by the Orca Flash Orange line
+  sync on PFI0, so one sample is one camera line, not 1/rate seconds. The dark
+  start is `ceil(2.000 s x f_max)` samples, where `f_max` is a verified upper
+  bound on that clock recorded on the rig in `config/rig_settings.local.json`
+  (`sample_clock_maximum_rate_hz` with `sample_clock_evidence`; template in
+  `config/rig_settings.example.json`). Without it the plan is not ready.
+  `adaptive_optopatch.measure_line_clock_rate(experimentDirectory)` estimates
+  the rate from a free-running archive (102.6 kHz from 2026-11-20 173632) as
+  evidence for a person to judge, not a value the code adopts. On the DAQ's
+  internal timebase no bound is needed.
+- **One schedule.** `Update plan` applies the dark start to every acquisition
+  (`apply_startup_dark_schedule`); the waveform preview, preflight, frozen
+  manifest, runner, frame map and archived record all read it, and the runner
+  refuses a plan whose timing no longer matches the rig. A protocol whose
+  first pulse is at its time zero is refused: it would have no lit imaging
+  before stimulation.
+- **Timing checks.** Preflight and the runner refuse a missing DAQ rate, an
+  unknown clock, a DAQ-triggered camera whose trigger counter output (Ctr0 ->
+  PFI12) is also the start trigger, and a DAQ-triggered ROI taller than the
+  verified row limit (provisionally 160 rows; set
+  `verified_maximum_camera_rows` after measuring). Free-running is not
+  limited.
+- **Requested, predicted, measured.** Each archived pulse carries its
+  protocol time (`requested_onset_s`), its output sample (`onset_sample`), a
+  lower bound on its physical time, and the record carries `camera_vsync`:
+  the VSYNC-measured frame spacing, with skipped DAQ triggers or free-running
+  gaps reported and warned about.
+- `inspect_acquisition()` measures the 12-frame disk pattern on lit frames only.
+  It leaves the raw movie unchanged.
 
 ## Audit task orchestration
 

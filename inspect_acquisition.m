@@ -131,9 +131,22 @@ if isfinite(cameraTiming.measured_frame_rate_hz)
 end
 command=executed_command(record,traces.tvec,cameraTiming.daq_time_scale);
 if metadata.rig_name=="Spinning_Upright"
+    % Only lit frames: with a dark start (records from 2026-12-22 on) the
+    % first frame entirely after the lit onset; older records were lit from
+    % frame 1. tvec and daq_time_scale put both on the same physical axis.
+    firstLit=1;
+    schedule=record.pulse_schedule;
+    if isfield(schedule,"startup_dark")
+        litOnset=double(schedule.startup_dark.lit_onset_nominal_s)* ...
+            cameraTiming.daq_time_scale;
+        firstLit=find(traces.tvec>=litOnset,1)+1;
+        if isempty(firstLit), firstLit=numel(traces.tvec); end
+        firstLit=min(firstLit,numel(traces.tvec));
+    end
     pattern=adaptive_optopatch.inspect_spinning_disk_pattern( ...
         traces.movie_path,reference.image_size, ...
-        double(metadata.voltage_camera.bit_depth),numel(traces.tvec));
+        double(metadata.voltage_camera.bit_depth),numel(traces.tvec), ...
+        "FirstFrame",firstLit);
 end
 displayReference=struct("reference_image",traces.mean_image, ...
     "roi_masks",reference.roi_masks);

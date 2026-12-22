@@ -92,20 +92,62 @@ wfmData.do=adaptive_optopatch.remove_output_records(wfmData.do, ...
 % the sum of two voltages. shutter594 is cleared from the buffer entirely
 % rather than replaced, because the runner opens and closes it imperatively
 % and one line cannot have two runtime owners.
+%
+% WITH A DARK START (protocol.startup_dark, Spinning Upright) the one record
+% is an event instead of a constant: dark_v (0 V) for the startup's whole
+% number of samples, the recording voltage from there, and dark_v again on
+% the final sample, so the AOTF is left dark when the task stops. The
+% operator's record on this terminal is replaced only when it is a plain
+% constant, which is what a recording protocol carries; anything else there
+% is an illumination pattern AO cannot faithfully take over, and is refused
+% rather than silently discarded.
 orangeSummary=struct("owned",false);
 if isfield(one,"orange_modulator")
+    darkStart=isfield(protocol,"startup_dark");
+    displaced=ambient_records(wfmData.ao, ...
+        [one.orange_modulator.name one.orange_modulator.port],aliases);
+    if darkStart
+        refuse_patterned_records(displaced,one.orange_modulator.name);
+    end
     wfmData.ao=adaptive_optopatch.remove_output_records(wfmData.ao, ...
         [one.orange_modulator.name one.orange_modulator.port],aliases);
     level=adaptive_optopatch.orange_recording_voltage(one);
-    wfmData.ao=append_record(wfmData.ao,constant_record( ...
-        one.orange_modulator.name,one.orange_modulator.name,level));
+    dark=double(one.orange_modulator.dark_v);
+    if darkStart
+        startup=protocol.startup_dark;
+        litOnset=double(startup.lit_onset_nominal_s);
+        wfmData.ao=append_record(wfmData.ao,event_record( ...
+            one.orange_modulator.name,one.orange_modulator.name, ...
+            litOnset,duration,level,dark));
+        waveform="dark_start_then_constant";
+    else
+        wfmData.ao=append_record(wfmData.ao,constant_record( ...
+            one.orange_modulator.name,one.orange_modulator.name,level));
+        waveform="constant";
+    end
     orangeSummary=struct("owned",true, ...
         "modulator_name",string(one.orange_modulator.name), ...
         "modulator_port",string(one.orange_modulator.port), ...
         "recording_voltage_v",level, ...
-        "waveform","constant", ...
+        "dark_v",dark, ...
+        "waveform",waveform, ...
         "duration_s",duration, ...
+        "displaced_operator_records",numel(displaced), ...
         "shutter_runtime_owner","imperative");
+    if darkStart
+        orangeSummary.dark_samples=double(startup.dark_samples);
+        orangeSummary.dark_nominal_s=double(startup.dark_nominal_s);
+        orangeSummary.minimum_physical_dark_s=double(startup.minimum_physical_dark_s);
+        orangeSummary.lit_onset_sample=double(startup.lit_onset_sample);
+        orangeSummary.final_sample_v=dark;
+    end
+    found=ambient_records(wfmData.ao, ...
+        [one.orange_modulator.name one.orange_modulator.port],aliases);
+    if numel(found)~=1
+        error("adaptive_optopatch:DuplicateRecordingIlluminationRecords", ...
+            "%d records drive %s after AO installed its own; exactly one may.", ...
+            numel(found),one.orange_modulator.name);
+    end
 end
 if isfield(one,"orange_shutter")
     wfmData.do=adaptive_optopatch.remove_output_records(wfmData.do, ...
@@ -431,6 +473,41 @@ for k=1:height(pulses)
                 "Pulse %s asks for command_waveform '%s'; this builder " + ...
                 "knows 'rectangular' and 'linear_ramp'.", ...
                 string(pulses.pulse_id(k)),shapes(k));
+    end
+end
+end
+
+function found=ambient_records(records,names,aliases)
+%AMBIENT_RECORDS The records on a terminal, under any of its spellings.
+%   remove_output_records is the authority on what counts as the same
+%   terminal; what it would remove is what is there.
+found=records([]);
+if isempty(records), return; end
+kept=adaptive_optopatch.remove_output_records(records,names,aliases);
+if isempty(kept)
+    found=records;
+    return
+end
+keptKeys=arrayfun(@record_key,kept,"UniformOutput",false);
+allKeys=arrayfun(@record_key,records,"UniformOutput",false);
+found=records(~ismember(allKeys,keptKeys));
+end
+
+function key=record_key(record)
+key=char(jsonencode(struct("name",string(record.name), ...
+    "port",string(record.port),"wavefile",string(record.wavefile))));
+end
+
+function refuse_patterned_records(records,name)
+for k=1:numel(records)
+    if string(records(k).wavefile)~="awfm_constant"
+        error("adaptive_optopatch:ConflictingRecordingIllumination", ...
+            "The Waveforms protocol drives %s with %s, not a constant. " + ...
+            "On this rig AO owns %s for the dark start and would replace " + ...
+            "that pattern. Remove the %s record from the Waveforms protocol " + ...
+            "(AO sets the recording level from the plan's Orange recording " + ...
+            "voltage), then update the plan.",name,string(records(k).wavefile), ...
+            name,name);
     end
 end
 end

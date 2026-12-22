@@ -2,3 +2,5 @@
 pulse-protocols/generated/
 .ao-agent/
 __pycache__/
+config/rig_settings.local.json
+build_stamp.json

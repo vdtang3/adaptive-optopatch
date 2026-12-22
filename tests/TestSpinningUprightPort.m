@@ -13,7 +13,7 @@ classdef TestSpinningUprightPort < matlab.unittest.TestCase
         end
 
         function preservesUnownedSpinningUprightOutputs(testCase)
-            profile=adaptive_optopatch.spinning_upright_1p_profile();
+            profile=AoFixtures.spinningUprightProfile();
             manifest=adaptive_optopatch.spinning_upright_stimulation_manifest();
             protocol=resolved_protocol();
             ambient=struct("ao",[constant("old blue","mod488",3), ...
@@ -31,7 +31,11 @@ classdef TestSpinningUprightPort < matlab.unittest.TestCase
                 "Manifest",manifest);
             ports=string({configured.ao.port});
             testCase.verifyEqual(sum(ports=="mod488"),1);
-            testCase.verifyTrue(any(ports=="mod607"));
+            % mod607 is AO's now: exactly one record, AO's, at the plan's
+            % recording voltage - the operator's 2 V constant is displaced.
+            testCase.verifyEqual(sum(ports=="mod607"),1);
+            orange=configured.ao(ports=="mod607");
+            testCase.verifyEqual(orange.params{1},AoFixtures.orangeRecordingVoltage());
             testCase.verifyTrue(any(ports=="PatchCmd"));
             testCase.verifyTrue(any(ports=="780 LED"));
             testCase.verifyEqual(numel(configured.ai),1);
@@ -92,11 +96,16 @@ classdef TestSpinningUprightPort < matlab.unittest.TestCase
         end
 
         function runsOnePhotonAcquisitionOnSimulatedRig(testCase)
+            AoFixtures.useRigSettings(testCase,AoFixtures.spinningUprightSettings(103000));
             outputRoot=string(tempname);
             testCase.addTeardown(@()AoFixtures.removeFolder(outputRoot));
             app=adaptive_optopatch.testing.make_simulated_luminos( ...
                 "RigName","Spinning_Upright", ...
-                "SimulationOutputRoot",outputRoot,"CameraRoi",[0 9 0 8]);
+                "SimulationOutputRoot",outputRoot,"CameraRoi",[0 9 0 8], ...
+                ... % Free-running, as the 2026-11-20 runs were: a
+                ... % DAQ-triggered camera on Ctr0 collides with the PFI12
+                ... % start trigger, which AO now refuses before arming.
+                "CameraTriggerSource","Off");
             protocol=resolved_protocol();
             target=struct("cell_id","cell_001","qc_pass",true, ...
                 "stimulation_enabled",true,"recording_enabled",true);
@@ -115,19 +124,24 @@ classdef TestSpinningUprightPort < matlab.unittest.TestCase
             run=adaptive_optopatch.run_mixed_manifest( ...
                 struct("trials",trials),targets,app, ...
                 "ConfirmLiveOutput",true, ...
-                ... % This rig's own profile. It declares no orange
-                ... % modulator and no camera cadence, so the Spinning
-                ... % Upright keeps inheriting both - which is the point
-                ... % of this test running here at all.
-                "OnePhotonProfile",adaptive_optopatch.spinning_upright_1p_profile())
+                ... % This rig's own profile: AO owns mod607 and the dark
+                ... % start; it still inherits the DAQ timing and camera
+                ... % cadence - which is the point of this test running
+                ... % here at all.
+                "OnePhotonProfile",AoFixtures.spinningUprightProfile())
             testCase.verifyEqual(run.trials.acquisition_status,"completed");
             testCase.verifyEqual(run.hardware_profile.rig_name,"Spinning_Upright");
             executed=run.trials.executed_pulse_schedule{1};
-            testCase.verifyEqual(executed.startup_baseline_s,2);
+            % 2.000 s at the (test) 103 kHz line-clock bound is 206000
+            % samples, which the simulated 200 kHz protocol labels 1.03 s.
+            dark=206000/200000;
+            testCase.verifyEqual(executed.startup_dark.dark_samples,206000);
+            testCase.verifyEqual(executed.startup_baseline_s,dark,"AbsTol",1e-12);
+            testCase.verifyFalse(executed.startup_baseline_illuminated);
             testCase.verifyEqual(executed.events.onset_s(1), ...
-                protocol.events.onset_s(1)+2);
+                protocol.events.onset_s(1)+dark,"AbsTol",1e-12);
             testCase.verifyEqual(executed.acquisition_duration_s, ...
-                protocol.acquisition_duration_s+2);
+                protocol.acquisition_duration_s+dark,"AbsTol",1e-12);
             framePlan=run.trials.waveform_summary{1}.camera_frame_plan;
             testCase.verifyEqual(framePlan(2).calculation_method, ...
                 "preserved_operator_setting");

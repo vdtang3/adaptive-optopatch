@@ -121,6 +121,18 @@ dmdCalibration=adaptive_optopatch.capture_1p_dmd_calibration(hardware,targets);
 dmdCalibration.identity=dmdCalibrationIdentity;
 original=capture_original_state(hardware);
 runnerStartedLaser=false;
+% THE DARK START (Spinning Upright), resolved once against the timing the
+% acquisition will actually run on - the Waveforms protocol this rig
+% inherits - and refused before anything is driven if it cannot be
+% established. A plan built by the controller already carries it in every
+% schedule; apply_startup_dark_schedule then only verifies that the rig
+% still resolves the same samples.
+startupTiming=adaptive_optopatch.startup_dark_timing(profile,original.global_props);
+timingIssues=adaptive_optopatch.rig_timing_issues(profile,hardware);
+if ~isempty(timingIssues)
+    error("adaptive_optopatch:RigTimingNotEstablished","%s", ...
+        strjoin(timingIssues,newline));
+end
 
 trials=manifest.trials;
 n=height(trials);
@@ -203,13 +215,11 @@ for k=1:n
     try
         row=run.trials(k,:);
         protocol=adaptive_optopatch.normalize_protocol(row.pulse_schedule{1});
-        if profile.rig_name=="Spinning_Upright"
-            % Keep the camera and recording waveform running while the disk
-            % settles; all planned stimulation starts after this interval.
-            protocol.events.onset_s=protocol.events.onset_s+2;
-            protocol.events.offset_s=protocol.events.offset_s+2;
-            protocol.acquisition_duration_s=protocol.acquisition_duration_s+2;
-            protocol.startup_baseline_s=2;
+        % Camera, DAQ and disk run through a dark start; the protocol,
+        % with its own lit pre-stimulus baseline, follows it unchanged.
+        protocol=adaptive_optopatch.apply_startup_dark_schedule(protocol,startupTiming);
+        if isfield(protocol,"startup_dark")
+            require_prestimulus_imaging(protocol);
         end
         twoPhotonCommandOverride=NaN;
         if any(protocol.events.stimulation_source=="2p_spiral")
@@ -402,6 +412,13 @@ for k=1:n
         % whatever it stimulates: 594 nm is how the voltage is read out, so
         % a trial with no blue light at all still needs it. Opened before
         % the blue shutter so the two settle together under one pause.
+        % Dark BEFORE the shutter opens and before arming: whatever level the
+        % live view left on the AOTF is replaced by 0 V while the beam path
+        % is still closed, so the static output Luminos hands over to the
+        % buffered task is already the dark start's first sample.
+        if isfield(protocol,"startup_dark") && ~isempty(hardware.orange_modulator)
+            hardware.orange_modulator.level=profile.orange_modulator.dark_v;
+        end
         if ~isempty(hardware.orange_shutter)
             hardware.orange_shutter.State=profile.orange_shutter.open_state;
         end
@@ -429,6 +446,7 @@ for k=1:n
         hardware.shutter.State=profile.shutter.closed_state;
         hardware.modulator.level=profile.modulator.dark_v;
         close_orange_shutter(hardware,profile);
+        darken_orange_modulator(hardware,profile);
         if blanketMode
             % Read before the DMD is blanked: blanking reloads the device.
             dmdAdvance=adaptive_optopatch.verify_dmd_advance_count( ...
@@ -445,6 +463,15 @@ for k=1:n
                 "Luminos completed but output_data.mat was not found in %s.",experimentDirectory);
         end
         record=build_trial_record(row,waveformSummary,config,experimentDirectory);
+        % MEASURED, beside the requested and predicted timing above: the
+        % frames the voltage camera actually started, from its VSYNC.
+        record.camera_vsync=adaptive_optopatch.validate_camera_vsync( ...
+            fullfile(experimentDirectory,"output_data.mat"),string(profile.camera.serial));
+        record.camera_vsync=rmfield(record.camera_vsync,"edge_samples");
+        if ~ismember(record.camera_vsync.status,["ok","counter_unavailable","camera_not_archived"])
+            warning("adaptive_optopatch:CameraFrameTimingMismatch","Trial %d: %s",k, ...
+                record.camera_vsync.message);
+        end
         if blanketMode
             record.dmd_advance_verification=dmdAdvance;
             record.blanket_validity=blanket_validity(dmdAdvance);
@@ -512,6 +539,10 @@ for k=1:n
         end
         try
             close_orange_shutter(hardware,profile);
+        catch
+        end
+        try
+            darken_orange_modulator(hardware,profile);
         catch
         end
         completedData=ismember(string(run.trials.acquisition_status(k)), ...
@@ -618,12 +649,31 @@ save_checkpoint();
         map=table(pulses.pulse_id,pulses.onset_s,expected_frame, ...
             repmat(frameRate,height(pulses),1), ...
             'VariableNames',{'pulse_id','onset_s','expected_frame','expected_frame_rate_hz'});
+        % REQUESTED, PREDICTED. onset_s is the nominal schedule (k/rate);
+        % onset_sample is the output sample it lands on, which is what the
+        % hardware actually counts. requested_onset_s is the protocol's own
+        % time, before the dark start. On a camera-clocked rig the physical
+        % time of a sample is only bounded: it is no earlier than
+        % sample/maximum_rate.
+        rate=double(trialGlobalProps.rate);
+        map.onset_sample=round(pulses.onset_s*rate);
+        shift=0; bound=rate;
+        if isfield(protocol,"startup_dark")
+            shift=double(protocol.startup_dark.lit_onset_nominal_s);
+            bound=double(protocol.startup_dark.maximum_rate_hz);
+        end
+        map.requested_onset_s=pulses.onset_s-shift;
+        map.predicted_minimum_physical_onset_s=map.onset_sample/bound;
     end
 
     function realized=join_pulse_provenance(pulses,frameMap)
         realized=pulses;
         realized.expected_camera_frame=frameMap.expected_frame;
         realized.expected_camera_frame_rate_hz=frameMap.expected_frame_rate_hz;
+        realized.onset_sample=frameMap.onset_sample;
+        realized.requested_onset_s=frameMap.requested_onset_s;
+        realized.predicted_minimum_physical_onset_s= ...
+            frameMap.predicted_minimum_physical_onset_s;
     end
 
     function report_progress(index,status,experimentDirectory)
@@ -837,9 +887,18 @@ try
     close_orange_shutter(hardware,profile);
 catch
 end
+% A rig whose profile says restore_live_level=false (Spinning Upright) is
+% left DARK instead: there the AOTF goes to 0 V at completion, abort and
+% error alike, and only the operator lights the sample again.
 try
-    if ~isempty(hardware.orange_modulator) && isfinite(original.orange_level)
-        hardware.orange_modulator.level=original.orange_level;
+    if ~isempty(hardware.orange_modulator)
+        if restores_live_orange_level(profile)
+            if isfinite(original.orange_level)
+                hardware.orange_modulator.level=original.orange_level;
+            end
+        else
+            darken_orange_modulator(hardware,profile);
+        end
     end
 catch
 end
@@ -898,6 +957,35 @@ end
 % Write Stack setting, and doing it earlier would let the generic stack
 % reload over the blank if anything else armed an acquisition in between.
 adaptive_optopatch.release_dmd_pattern_ownership(dmdOwnership);
+end
+
+function darken_orange_modulator(hardware,profile)
+%DARKEN_ORANGE_MODULATOR 0 V on the recording AOTF, on a rig that leaves it dark.
+%   Only where the profile says the live level is NOT restored; elsewhere
+%   restore_1p_hardware puts the operator's live-view level back instead.
+if isempty(hardware.orange_modulator) || restores_live_orange_level(profile), return; end
+hardware.orange_modulator.level=profile.orange_modulator.dark_v;
+end
+
+function tf=restores_live_orange_level(profile)
+tf=true;
+if isfield(profile,"orange_modulator") && ...
+        isfield(profile.orange_modulator,"restore_live_level")
+    tf=logical(profile.orange_modulator.restore_live_level);
+end
+end
+
+function require_prestimulus_imaging(protocol)
+%REQUIRE_PRESTIMULUS_IMAGING The protocol must image before it stimulates.
+%   With a dark start, the frames before the first pulse that are actually
+%   lit are the protocol's own pre-stimulus baseline - nothing else is.
+lit=protocol.startup_dark.prestimulus_lit_samples;
+if ~(isfinite(lit) && lit>=1)
+    error("adaptive_optopatch:NoPrestimulusImaging", ...
+        "The protocol's first pulse starts at its time zero, so after the " + ...
+        "%.3f s dark start there is no lit imaging before stimulation. Give " + ...
+        "the protocol a pre-stimulus delay.",protocol.startup_dark.required_dark_s);
+end
 end
 
 function close_orange_shutter(hardware,profile)

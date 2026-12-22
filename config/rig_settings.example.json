@@ -1,0 +1,9 @@
+{
+  "_comment": "Copy to config/rig_settings.local.json on the rig PC (gitignored). Every value is a commissioning measurement: leave a field out rather than guess, and Adaptive Optopatch will refuse the plan that needs it. See README, 'Spinning Upright: dark start and clock'.",
+  "Spinning_Upright": {
+    "sample_clock_maximum_rate_hz": 103000,
+    "sample_clock_evidence": "e.g. 2027-01-05 slide run 101010: Orca Flash Orange line interval read in HCImage / photodiode timing; upper bound with margin",
+    "verified_maximum_camera_rows": 160,
+    "camera_rows_evidence": "e.g. 2027-01-05 slide run 101500: 160 rows, VSYNC spacing equal to the trigger period for 12000 frames"
+  }
+}

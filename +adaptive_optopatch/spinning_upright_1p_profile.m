@@ -1,9 +1,9 @@
 function profile=spinning_upright_1p_profile()
-%SPINNING_UPRIGHT_1P_PROFILE Declared 488 nm path on the spinning upright.
+%SPINNING_UPRIGHT_1P_PROFILE Declared 488 nm and 607 nm paths on the spinning upright.
 % Wiring comes from the Luminos rig initializer. The voltage camera and
 % 488 nm waveform assignment are also observed in the 2026-10-13 archive.
 profile=struct;
-profile.schema_version="0.2.0";
+profile.schema_version="0.3.0";
 profile.profile_id="spinning_upright_488_dmd_blue";
 profile.rig_name="Spinning_Upright";
 profile.source="src/Applications/Spinning_Upright/Spinning_Upright.json";
@@ -13,8 +13,34 @@ profile.daq=struct("name","Dev1","default_clock","Dev1/PFI0", ...
     "requires_self_trigger",false, ...
     "default_trigger","Dev1/PFI12", ...
     "clock_bridge",strings(1,0));
+% THE CLOCK THAT ADVANCES EVERY BUFFERED OUTPUT. The 2026-11-20 archive
+% records the AO, DO and AI tasks of an AO run as clocked from /Dev1/PFI0 at
+% a nominal 100 kHz - and PFI0 is the Orca Flash Orange's line sync (HSYNC),
+% not a crystal. One output sample therefore lasts one camera line, whose
+% physical length is a property of the camera (measured at ~102.6-102.8 kHz
+% offline, faster than nominal, so "2 s" of samples is ~1.95 s of light).
+% AO does not assume that number. A requirement stated in physical seconds
+% (the dark start below) is converted with the rig's VERIFIED upper bound
+% on this clock, from rig_settings.local.json; without one, the plan is not
+% ready. When the operator's protocol uses the DAQ's internal timebase
+% instead (no clock_source), samples are exactly 1/rate and no bound is
+% needed.
+profile.daq.sample_clock=struct( ...
+    "terminal","Dev1/PFI0", ...
+    "source","Orca Flash Orange line sync (HSYNC)", ...
+    "drives_buffered_outputs",true, ...
+    "maximum_rate_hz",NaN, ...
+    "maximum_rate_evidence","");
 profile.camera=struct("name","Orca Flash Orange","serial","002312", ...
     "clock","Dev1/PFI0","hsync_rate_hz",100000,"trigger","Dev1/Ctr0");
+% ROI HEIGHT AND DAQ TRIGGERS. On 2026-11-25 this camera, DAQ-triggered at a
+% nominal 1 kHz, took every trigger at 160 rows and silently skipped every
+% other one at 168-192 rows (rig notes). 160 is PROVISIONAL: one session,
+% one exposure. A taller ROI is refused until rig_settings.local.json
+% records a measured verified_maximum_camera_rows.
+profile.camera.provisional_maximum_rows=160;
+profile.camera.verified_maximum_rows=NaN;
+profile.camera.rows_evidence="";
 profile.dmd=struct("name","DMD_Blue","device_type","ALP_DMD", ...
     "trigger_port","Dev1/port0/line4","trigger_alias","DMD Trigger", ...
     "trigger_safe_state",false);
@@ -29,9 +55,42 @@ profile.modulator=struct("name","mod488", ...
 profile.shutter=struct("name","shutter488", ...
     "device_type","NI_DAQ_Shutter","port","Dev1/port0/line0", ...
     "closed_state",false,"open_state",true);
+% 607 nm RECORDING ILLUMINATION, now AO's for the length of an acquisition.
+% Mapping from Spinning_Upright.json (mod607 = Dev1/ao1, 0-5 V; shutter607 =
+% Dev1/port0/line1) and the rig notes (AOTF passes no light below ~0.2 V, so
+% 0 V is dark; shutter 1 = open). recording_v has no default, as on the VU.
+% restore_live_level is false: after a run the AOTF stays at 0 V rather than
+% going back to the live-view level, so nothing re-lights the sample
+% unasked.
+profile.orange_modulator=struct("name","mod607", ...
+    "device_type","NI_DAQ_Modulator", ...
+    "port","Dev1/ao1", ...
+    "minimum_v",0, ...
+    "maximum_v",5, ...
+    "dark_v",0, ...
+    "recording_v",NaN, ...
+    "restore_live_level",false);
+profile.orange_shutter=struct("name","shutter607", ...
+    "device_type","NI_DAQ_Shutter", ...
+    "port","Dev1/port0/line1", ...
+    "closed_state",false, ...
+    "open_state",true);
+% DARK START. The disk is switched on by key and kept in step with the
+% camera by an external function generator; no software starts it. What AO
+% controls is how long the acquisition runs before the protocol begins.
+% The first 2.000 physical seconds of every acquisition are recorded with
+% 607 nm at exactly 0 V (camera and DAQ running, disk settling), then the
+% protocol runs unchanged: its own lit pre-stimulus baseline, pulses and
+% post-stimulus time. Nothing is lit during the wait, and no extra lit time
+% is added.
+profile.startup=struct("dark_s",2.000, ...
+    "reason","spinning disk settling; 607 nm off to avoid photobleaching");
 % Yangdong's recent waveform settings include ai12, but the archived name
 % does not establish what is physically connected. Record the voltage and
 % keep its identity explicitly unverified until it is checked on the rig.
 profile.auxiliary_input=struct("name","AO_AI12_monitor_unverified", ...
     "port","Dev1/ai12","identity","unverified");
+% The measured values above, from this rig's config/rig_settings.local.json.
+profile=adaptive_optopatch.with_rig_local_settings(profile);
 end
+

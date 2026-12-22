@@ -149,7 +149,7 @@ if options.RigName=="Spinning_Upright"
     blueCamera.bin=options.CameraBin;
     blueCamera.frametrigger_source="DAQ";
     blueCamera.daqtrig_period_ms=1000/options.CameraFrameRateHz;
-    devices=[daq camera blueCamera dmd orangeDmd mod488 shutter dmdTrigger];
+    devices=[daq camera blueCamera dmd orangeDmd mod488 shutter dmdTrigger orangeDevices];
 end
 if strlength(options.MissingDevice)>0
     keep=arrayfun(@(d)d.name~=options.MissingDevice && ...

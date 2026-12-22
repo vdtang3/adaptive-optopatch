@@ -311,6 +311,51 @@ classdef TestSpinningDiskDarkStart < matlab.unittest.TestCase
             end
         end
 
+        function segmentationImportsOntoASpinningUprightPlan(testCase)
+            % Snap -> stored labels -> AO somata -> a plan that passes
+            % preflight on the SD, with the snap's pixels checked by hash.
+            AoFixtures.useRigSettings(testCase,AoFixtures.spinningUprightSettings(103000));
+            [controller,folder]=sd_controller(testCase,"Somata",false);
+            [x,y]=meshgrid(1:160,1:128);
+            labels=zeros(128,160);
+            labels((x-38).^2+(y-40).^2<=64)=3;
+            labels((x-104).^2+(y-56).^2<=49)=7;
+            write_sd_segmentation(folder,labels);
+            adaptive_optopatch.apply_controller_action(controller,"import_segmentation", ...
+                struct(),controller.Revision);
+            testCase.verifyEqual(controller.FovGeometry.cell_ids,["cell_003";"cell_007"]);
+            masks=controller.somaMasks();
+            testCase.verifyEqual(masks(:,:,1),labels==3);
+            controller.setProtocol(adaptive_optopatch.generate_screen_protocol( ...
+                "PulseCount",2,"PulseDurationMs",5,"PreDelayMs",100, ...
+                "PostDelayMs",100,"ModulatorVoltage",1));
+            report=controller.preflightPlan(controller.buildPlan());
+            testCase.verifyTrue(report.passed);
+        end
+
+        function segmentationForOtherPixelsOrSizeIsRefused(testCase)
+            [controller,folder]=sd_controller(testCase,"Somata",false);
+            write_sd_segmentation(folder,zeros(128,160),repmat('0',1,64));
+            testCase.verifyError(@()controller.importSegmentation(),?MException);
+            write_sd_segmentation(folder,zeros(64,80));
+            testCase.verifyError(@()controller.importSegmentation(),?MException);
+        end
+
+        function aCameraRebinnedAfterPlanningIsRefusedAtPreflight(testCase)
+            % The reference is frozen at the snap's binning; a camera that
+            % no longer matches it would put the masks on the wrong pixels.
+            AoFixtures.useRigSettings(testCase,AoFixtures.spinningUprightSettings(103000));
+            [controller,~,app]=sd_controller(testCase);
+            controller.setProtocol(adaptive_optopatch.generate_screen_protocol( ...
+                "PulseCount",2,"PulseDurationMs",5,"PreDelayMs",100, ...
+                "PostDelayMs",100,"ModulatorVoltage",1));
+            plan=controller.buildPlan();
+            cameras=app.getDevice("Camera");
+            cameras(1).bin=2;
+            testCase.verifyError(@()controller.preflightPlan(plan), ...
+                "adaptive_optopatch:CameraGeometryChangedSinceFreeze");
+        end
+
         function newSpinningUprightPlansStartInOnePhoton(testCase)
             sd=adaptive_optopatch.AdaptiveOptopatchController("LuminosApp", ...
                 adaptive_optopatch.testing.make_simulated_luminos("RigName","Spinning_Upright"));
@@ -397,7 +442,12 @@ listeners=[ ...
     addlistener(shutter,"State","PostSet",@(~,~)log.add("shutter607="+string(double(shutter.State))))];
 end
 
-function controller=sd_controller(testCase)
+function [controller,folder,app]=sd_controller(testCase,options)
+arguments
+    testCase
+    options.Somata (1,1) logical = true
+    options.SnapBin (1,1) double = 1
+end
 rows=128; columns=160;
 [x,y]=meshgrid(1:columns,1:rows);
 image=120+8*randn(RandStream("mt19937ar","Seed",20261222),rows,columns);
@@ -412,7 +462,7 @@ testCase.addTeardown(@()AoFixtures.removeFolder(folder));
 snap=struct; %#ok<NASGU>
 snap.img=uint16(image);
 snap.name="Orca Flash Orange";
-snap.bin=1;
+snap.bin=options.SnapBin;
 snap.ref2d=imref2d([rows columns],[974 974+columns],[984 984+rows]);
 snap.timestamp=datetime("now");
 snap.tform=struct("name","DMD_Blue","tform",affine2d());
@@ -424,5 +474,18 @@ testCase.addTeardown(@()delete(controller));
 controller.setPlanParameter("orange_recording_voltage_v",AoFixtures.orangeRecordingVoltage());
 controller.SnapshotRoot=folder;
 controller.loadSnapshotChoice("120000sd_cam-OrcaFlashOrange");
-controller.setSomaPolygons(polygons);
+if options.Somata, controller.setSomaPolygons(polygons); end
+end
+
+function write_sd_segmentation(folder,labels,hash)
+snap=load(fullfile(folder,"120000sd_cam-OrcaFlashOrange.mat")).snap;
+if nargin<3, hash=adaptive_optopatch.cell_segmentation_image_hash(snap.img); end
+segmentation=struct("schema_version","1.0.0","kind","luminos_cell_segmentation", ...
+    "snap",struct("stem","120000sd_cam-OrcaFlashOrange","image_sha256",string(hash), ...
+    "image_size",size(snap.img)),"coordinate_space","snap_pixels", ...
+    "label_image",uint16(labels),"next_label",max(labels(:))+1, ...
+    "metadata",struct("created_at","2026-12-22T10:00:00", ...
+    "modified_at","2026-12-22T10:05:00","methods","cellpose", ...
+    "automatic",struct(),"notes","")); %#ok<NASGU>
+save(fullfile(folder,"120000sd_cam-OrcaFlashOrange_segmentation.mat"),"segmentation");
 end

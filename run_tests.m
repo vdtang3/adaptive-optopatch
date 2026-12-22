@@ -64,6 +64,7 @@ function tiers = tier_manifest()
 tiers.core = [ ...
     "TestSpinningUprightPort"
     "TestSpinningDiskDarkStart"
+    "TestSoftwareProvenance"
     "TestSpinningDiskPattern"
     "TestOnePhotonProfileSelection"
     "TestWholeFovRamp"

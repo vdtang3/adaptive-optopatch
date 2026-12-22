@@ -3104,3 +3104,13 @@ whether ~2 s is enough for the disk to be in sync is still an assumption (the
 rig notes discard 200-2500 frames). A dark start moves the fast-bleach
 transient onto the protocol's own lit baseline, which is now the only lit time
 before the first pulse.
+
+## 2026-12-22 — Provenance that survives a rig without git
+
+The 2026-11-20 Spinning Upright plans recorded AO commit "unknown" (no git on
+that PC's PATH) and nothing about Luminos. `software_provenance` now also
+records a SHA-256 over the +adaptive_optopatch tree (always computable), a
+`build_stamp.json` written by `write_build_stamp` on a machine with git
+before the tree is copied, and the Luminos tree on the path: its git state
+where git runs and the `js_mode.json` build id/source hash that build.m
+writes. The old top-level fields are unchanged for readers of older plans.

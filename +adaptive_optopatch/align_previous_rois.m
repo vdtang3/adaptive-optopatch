@@ -38,10 +38,10 @@ fig=uifigure("Name","Revisit "+pkg.fov_id,"Position",[60 60 1500 760]);
 gl=uigridlayout(fig,[1 2],"ColumnWidth",{"1x",330});
 ax=uiaxes(gl); ax.XTick=[]; ax.YTick=[]; axis(ax,"image"); ax.YDir="reverse";
 side=uigridlayout(gl,[22 2],"RowHeight",repmat({"fit"},1,22),"ColumnWidth",{"1x","1x"});
-uilabel(side,"Text","Package: "+pkg.fov_id,"WordWrap","on").Layout.Column=[1 2];
+pkgLabel=uilabel(side,"Text","Package: "+pkg.fov_id,"WordWrap","on"); pkgLabel.Layout.Column=[1 2];
 geomLabel=uilabel(side,"Text","","WordWrap","on","FontColor",[0.6 0 0]); geomLabel.Layout.Column=[1 2];
 uilabel(side,"Text","View");
-view=uidropdown(side,"Items",["Today + old ROIs","Old reference","Side by side","Blend (old magenta / today green)"], ...
+viewDd=uidropdown(side,"Items",["Today + old ROIs","Old reference","Side by side","Blend (old magenta / today green)"], ...
     "ValueChangedFcn",@(~,~) redraw());
 showIds=uicheckbox(side,"Text","Cell IDs","Value",true,"ValueChangedFcn",@(~,~) redraw());
 showOut=uicheckbox(side,"Text","Soma outlines","Value",true,"ValueChangedFcn",@(~,~) redraw());
@@ -120,7 +120,7 @@ redraw();
         [poly,st,T]=adaptive_optopatch.transform_roi_polygons(pkg.camera_space.soma_polygons,sz, ...
             "GridOffsetXy",off,"ShiftXy",S.shift,"RotationDeg",S.rot);
         xo=0; drawOld=false;
-        switch view.Value
+        switch viewDd.Value
             case "Old reference"
                 image(ax,repmat(oldDisp,1,1,3)); sz=size(oldDisp);
                 [poly,st]=adaptive_optopatch.transform_roi_polygons(pkg.camera_space.soma_polygons,sz);
